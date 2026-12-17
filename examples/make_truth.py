@@ -1,3 +1,7 @@
+"""Make the N-body truth: draw a linear initial field, evolve it to z=0 with the BullFrog PM solver (configured in
+__main__, e.g. 640 Mpc/h, 256^3), and save to save_dir/ truth.npz (initial field at a=1, z=0 density field, positions and
+velocities of a random particle subset, true parameters) and model.yaml. Reloads a saved truth with matching config and only
+remakes the plots: density/velocity slices, P(k) vs linear and halofit, velocity histograms."""
 import numpy as np
 import jax_cosmo as jc
 import matplotlib.pyplot as plt
@@ -52,13 +56,15 @@ def slab_velocity(pos, vel, mesh_shape, cell, sli, axis, n_arrow=16):
     return *np.meshgrid(*centres, indexing='ij'), u, v
 
 
-def plot_truth(model, t, params, path, slab=20., axis=1, z_init=8., kmax=0.3, n_arrow=16):
+def plot_truth(model, t, params, path, slab=20., axis=1, z_init=8., kmax=0.3, n_arrow=16, subtract_shot=False):
     """Slices of the linear (z_init) and z=0 fields with z=0 velocity arrows, P(k) vs linear/halofit, velocity histograms."""
     mesh_shape, cell = np.array(model.mesh_shape), np.array(model.box_shape) / np.array(model.mesh_shape)
     cosmo = get_cosmology(**params)
     init_field, final_field, vel = t['init_field'], t['final_field'], t['vel']
     init_z = init_field * a2g(cosmo, 1 / (1 + z_init)) / a2g(cosmo, 1.)
-    shot = np.prod(model.box_shape) / np.prod(mesh_shape)  # Poisson shot noise of all painted particles; linear fields have none
+    # Poisson shot noise V/N. Off by default: lattice initial conditions are far sub-Poisson until particles mix,
+    # so subtracting V/N over-corrects, badly so for coarse cells. Linear fields have no shot noise.
+    shot = np.prod(model.box_shape) / np.prod(mesh_shape) if subtract_shot else 0.
 
     sli = max(1, round(slab / cell[axis]))  # slice from 0 along the projected mesh axis, in cells
     labels = [f'${c}$ [Mpc/$h$]' for i, c in enumerate('xyz') if i != axis]
@@ -80,7 +86,7 @@ def plot_truth(model, t, params, path, slab=20., axis=1, z_init=8., kmax=0.3, n_
     plot_pow(ks, pk, 'k--', label='linear, z=0')
     plot_pow(ks, jc.power.nonlinear_matter_power(cosmo, jnp.asarray(ks), a=1.), 'k:', label='halofit, z=0')
     ks, pk = model.spectrum(final_field - 1, comp=2)
-    plot_pow(ks, pk - shot, 'C1', label='N-body, z=0')
+    plot_pow(ks, pk - shot, 'C1', label='N-body, z=0' + (' (Poisson shot noise subtracted)' if subtract_shot else ''))
     axes[2].set_xlim(0.0, kmax)
     kp = np.concatenate([np.asarray(l.get_ydata())[np.asarray(l.get_xdata()) <= kmax] for l in axes[2].get_lines()])
     axes[2].set_ylim(0.9 * kp.min(), 1.1 * kp.max())
@@ -100,7 +106,7 @@ if __name__ == "__main__":
 
     seed, frac = 42, 0.1  # simulation seed, fraction of particles saved
     params = {'Omega_m': 0.3, 'sigma8': 0.8, 'b1': 1., 'b2': 0., 'bs2': 0., 'bn2': 0.}
-    model = FieldLevelModel(**default_config | {'box_shape': 3 * (512,), 'mesh_shape': 3 * (256,), 'a_obs': 1., 'evolution': 'nbody'})
+    model = FieldLevelModel(**default_config | {'box_shape': 3 * (640,), 'mesh_shape': 3 * (256,), 'a_obs': 1., 'evolution': 'nbody'})
     print(model)
 
     truth = load_or_run(save_dir / "truth.npz", model, params, seed, frac)

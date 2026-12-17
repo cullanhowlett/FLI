@@ -60,6 +60,14 @@ def lattice_read_kernel(kvec):
     return np.where(np.abs(kern) < 1e-6, 0., kern)
 
 
+def lattice_shift_kernel(kvec):
+    """
+    Half-cell Fourier shift evaluating a mesh field exactly at the cell-centre lattice (node (i,j,k) -> (i,j,k) + 1/2), i.e.
+    the CIC read at cell centres divided by lattice_read_kernel. Zero on Nyquist planes, like lattice_read_kernel.
+    """
+    return np.where(lattice_read_kernel(kvec) == 0, 0., np.exp(0.5j * (kvec[0] + kvec[1] + kvec[2])))
+
+
 def gradient_kernel(kvec, direction:int, fd=False):
     """
     Compute the gradient kernel in the given direction

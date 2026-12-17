@@ -17,7 +17,7 @@ from jaxpm.painting import cic_paint
 from jax_cosmo import Cosmology
 from flbench.bricks import (samp2base, samp2base_mesh, get_cosmology, lin_power_mesh, 
                                lagrangian_weights, rsd, kaiser_boost, kaiser_model, kaiser_posterior)
-from flbench.nbody import lpt, nbody_bf, nbody_bf_scan
+from flbench.nbody import lpt, nbody_bf, nbody_bf_scan, rfftk
 from flbench.metrics import spectrum, powtranscoh, deconv_paint
 from flbench.utils import ydump, yload, ysafe_dump, ysafe_load
 
@@ -270,6 +270,9 @@ class FieldLevelModel(Model):
         Preconditioning method: 'direct', 'fourier', 'kaiser'.
     latents : dict
         Latent variables configuration.
+    deconv : bool or int
+        Order of the paint kernel deconvolved from the CIC-painted galaxy mesh: 2 (or True) removes the CIC window,
+        1 leaves a nearest-grid-point window (to compare with counts per cell), 0 (or False) leaves the CIC window.
     """
     # Mesh and box parameters
     mesh_shape:np.ndarray
@@ -288,6 +291,8 @@ class FieldLevelModel(Model):
     # Latents
     precond:str
     latents:dict
+    # Painting
+    deconv:bool|int = True
 
     def __post_init__(self):
         self.latents = self._validate_latents()
@@ -394,7 +399,9 @@ class FieldLevelModel(Model):
 
         # CIC paint weighted by Lagrangian bias expansion weights
         gxy_mesh = cic_paint(jnp.zeros(self.mesh_shape), pos, lbe_weights)
-        gxy_mesh = deconv_paint(gxy_mesh, order=2)
+        order = (2 if self.deconv else 0) if isinstance(self.deconv, bool) else int(self.deconv)
+        if order:
+            gxy_mesh = deconv_paint(gxy_mesh, order=order)
         gxy_mesh = deterministic('gxy_mesh', gxy_mesh)
 
         return gxy_mesh
@@ -411,6 +418,20 @@ class FieldLevelModel(Model):
             # Gaussian noise
             obs_mesh = sample('obs', dist.Normal(mesh, (temp / self.gxy_count)**.5))
             return obs_mesh # NOTE: mesh is 1+delta_obs
+
+    def smoothed_logpdf(self, params, r=0.):
+        """
+        Log posterior with the likelihood residual (obs - gxy_mesh) Gaussian-smoothed on radius r [Mpc/h], and the exact
+        chi^2 per cell (expected ~1 at the truth without model error). Equivalent to inflating the noise variance of mode k
+        by exp(k^2 r^2): modes with k >~ 1/r are left to the prior; r=0 is the exact log posterior.
+        Needs the model conditioned on obs and not blocked, so that gxy_mesh is traced. Field observable, temp=1.
+        """
+        logp, tr = log_density(self.model, (), {}, params)
+        res = tr['obs']['value'] - tr['gxy_mesh']['value']
+        kk = sum((ki * (m / l))**2 for ki, m, l in zip(rfftk(self.mesh_shape), self.mesh_shape, self.box_shape))  # (h/Mpc)^2
+        res_s = jnp.fft.irfftn(jnp.fft.rfftn(res) * jnp.exp(-kk * r**2 / 2), s=res.shape)
+        # swap the exact chi^2 term of logp for that of the smoothed residual
+        return logp + self.gxy_count / 2 * (jnp.sum(res**2) - jnp.sum(res_s**2)), self.gxy_count * jnp.mean(res**2)
 
 
 

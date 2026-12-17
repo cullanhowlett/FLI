@@ -1,13 +1,13 @@
 from functools import partial
 import numpy as np
 
-from jax import numpy as jnp, tree, debug
+from jax import numpy as jnp, tree, debug, lax
 import jax_cosmo as jc
 from jax_cosmo import Cosmology
 from jaxpm.painting import cic_read
 
 from flbench.utils import std2trunc, trunc2std, rg2cgh, cgh2rg, ch2rshape, r2chshape, safe_div
-from flbench.nbody import rfftk, invlaplace_kernel, lattice_read_kernel, a2g, a2f
+from flbench.nbody import rfftk, invlaplace_kernel, lattice_read_kernel, lattice_shift_kernel, a2g, a2f
 
 
 # [Planck2015 XIII](https://arxiv.org/abs/1502.01589) Table 4 final column (best fit)
@@ -156,57 +156,29 @@ def lagrangian_weights(cosmo:Cosmology, a, pos, box_shape,
     .. math::
         
         w = 1 + b_1 \\delta + b_2 \\left(\\delta^2 - \\braket{\\delta^2}\\right) + b_{s^2} \\left(s^2 - \\braket{s^2}\\right) + b_{\\nabla^2} \\nabla^2 \\delta
-    """    
-    # Get init_mesh at observation scale factor
-    init_mesh *= a2g(cosmo, a)
-    # if jnp.isrealobj(init_mesh):
-    #     delta = init_mesh
-    #     delta_k = jnp.fft.rfftn(delta)
-    # else:
-    # Deconvolve the CIC read on the cell-centre particle lattice (exact for the b1 term only)
-    delta_k = safe_div(init_mesh, lattice_read_kernel(rfftk(ch2rshape(init_mesh.shape))))
-    delta = jnp.fft.irfftn(delta_k)
-    # Smooth field to mitigate negative weights or TODO: use gaussian lagrangian biases
-    # k_nyquist = jnp.pi * jnp.min(mesh_shape / box_shape)
-    # delta_k = delta_k * jnp.exp( - kk_box / k_nyquist**2)
-    # delta = jnp.fft.irfftn(delta_k)
 
-    mesh_shape = delta.shape
+    Fields are evaluated exactly at the particles by a half-cell Fourier shift, so pos must be the cell-centre lattice
+    (C order, as built in FieldLevelModel.evolve); it is not used otherwise. The shear and Laplacian terms (6 and 1 inverse
+    FFTs) are skipped when their bias is zero (lax.cond: a real branch unless the bias is batched, e.g. vmapped samples).
+    """
+    delta_k = init_mesh * a2g(cosmo, a)  # init_mesh at the observation scale factor
+    mesh_shape = ch2rshape(delta_k.shape)
     kvec = rfftk(mesh_shape)
-    kk_box = sum((ki  * (m / l))**2 
-            for ki, m, l in zip(kvec, mesh_shape, box_shape)) # minus laplace kernel in h/Mpc physical units
+    shift = lattice_shift_kernel(kvec)
+    read = lambda f_k: jnp.fft.irfftn(f_k * shift, s=mesh_shape).ravel()
 
-    # Init weights
-    weights = 1.
-    
-    # Apply b1, punctual term
-    delta_part = cic_read(delta, pos)
-    weights = weights + b1 * delta_part
+    delta = read(delta_k)
+    weights = 1 + b1 * delta + b2 * (delta**2 - jnp.mean(delta**2))
 
-    # Apply b2, punctual term
-    delta2_part = delta_part**2
-    weights = weights + b2 * (delta2_part - delta2_part.mean())
+    def shear2():  # s_ij s_ij with s_ij = (k_i k_j / k^2 - delta_ij / 3) delta
+        pot_k = delta_k * invlaplace_kernel(kvec)
+        s2 = sum((1 if i == j else 2) * read(- kvec[i] * kvec[j] * pot_k - (delta_k / 3 if i == j else 0))**2
+                 for i in range(3) for j in range(i, 3))
+        return s2 - jnp.mean(s2)
 
-    # Apply bshear2, non-punctual term
-    pot_k = delta_k * invlaplace_kernel(kvec)
-
-    shear2 = 0  
-    for i, ki in enumerate(kvec):
-        # Add diagonal terms
-        shear2 = shear2 + jnp.fft.irfftn( - ki**2 * pot_k - delta_k / 3)**2
-        for kj in kvec[i+1:]:
-            # Add strict-up-triangle terms (counted twice)
-            shear2 = shear2 + 2 * jnp.fft.irfftn( - ki * kj * pot_k)**2
-
-    shear2_part = cic_read(shear2, pos)
-    weights = weights + bs2 * (shear2_part - shear2_part.mean())
-
-    # Apply bnabla2, non-punctual term
-    delta_nl = jnp.fft.irfftn( - kk_box * delta_k)
-
-    delta_nl_part = cic_read(delta_nl, pos)
-    weights = weights + bn2 * delta_nl_part
-
+    kk_box = sum((ki * (m / l))**2 for ki, m, l in zip(kvec, mesh_shape, box_shape))  # -Laplacian in (h/Mpc)^2
+    weights += bs2 * lax.cond(bs2 != 0, shear2, lambda: jnp.zeros_like(delta))
+    weights += bn2 * lax.cond(bn2 != 0, lambda: read(- kk_box * delta_k), lambda: jnp.zeros_like(delta))
     return weights
 
 
