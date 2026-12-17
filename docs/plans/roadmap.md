@@ -1,0 +1,113 @@
+# Roadmap: field-level reconstruction of the initial density field (FLI)
+
+Status: draft for approval, 2026-12-17. Evidence behind the choices below: `docs/KNOWLEDGE.md` (archive code on tag
+`v0-exploration`).
+
+## Goal and success definition
+
+Infer the initial (linear) density field, Lagrangian bias parameters and cosmology, jointly, from late-time tracer
+positions and peculiar velocities, and validate it on AbacusSummit halos with a realistic survey window against the
+simulations' own initial conditions.
+
+Success: every test in the ladder below passes its stated criteria, in order, with results reproducible from a committed
+script, a recorded seed and a `metrics.json` of pass/fail values.
+
+## Scope and non-goals
+
+In scope: forward models (1LPT, 2LPT, PM with particles finer than the mesh), RSD, second-order Lagrangian bias, Gaussian
+field-level likelihood for densities and velocities, MCLMC sampling with annealed initialisation, validation diagnostics,
+synthetic N-body truths, AbacusSummit base-box sub-volumes, survey window functions.
+
+Non-goals (for now): new sampler families (the upstream HMC/NUTS/MAMS code stays as is), real survey data, emulators or
+neural forward models, GPU-specific optimisation beyond running on HPC GPUs, upstream notebooks (reference only).
+
+## Design decisions
+
+1. **Layout**: library code in `flbench/`; fast pytest unit tests in `tests/` (CPU, seconds to minutes, laptop);
+   validation runs as `scripts/<test>.py`, each writing to `outputs/<test>/` (git-ignored) a `metrics.json` with the
+   measured quantities, thresholds and pass/fail, plus figures. Rejected: validation in `examples/` scripts with no tests
+   (the exploration phase), which made pass/fail a matter of reading plots.
+2. **Tests before claims**: a milestone is done when its named tests pass. Self-specified tests (data drawn from the
+   inference model, no model error) precede tests against external truth, so sampler and model errors are separated.
+3. **Annealed initialisation** for every MCLMC run (smoothed-residual Adam, χ² stop); Kaiser-draw starts collapse on
+   large scales. A start is judged by the chains it produces, not by its own T(k).
+4. **Forward model for N-body/Abacus**: PM with particles on a finer lattice than the force/observation mesh, keeping
+   2LPT as the fast baseline. Rejected: 64³-particle PM (less accurate than 2LPT, degrades with steps).
+5. **Model-error mitigation is measured, not assumed**: a smoothed/k_max likelihood is tested as an option (M5), adopted
+   only if it removes the low-k drift without losing more than the stated r(k).
+6. **Target configuration and compute**: the production configuration is a 640 Mpc/h box on a 128³ inference mesh
+   (5 Mpc/h cells), matching the planned local-Universe analyses of real data, and is used for all AbacusSummit tests.
+   M1–M3 run at 64³ on Cullan's laptop CPU (a few hours); M4 onwards run at 128³ on NERSC, sized so one full node (its
+   GPUs and CPUs) suffices per test. Each test states its cost.
+7. **Physics changes are isolated**: anything touching kernels, windows, normalisations, likelihoods or priors is its own
+   approval-gated slice with an analytic or reference unit test.
+
+## Default pass criteria (apply unless a test overrides them)
+
+For posterior samples after burn-in, against the true field, in k_f-wide bins with k < k_Nyq/2:
+- **C-T**: |<T_sample(k)> − 1| ≤ 0.02 per bin (≤ 0.03 in the two lowest bins), averaged over chains and samples.
+- **C-r**: |r_sample(k) − r_mean(k)²| ≤ 0.03 per bin (Gaussian-posterior calibration), where r_mean > 0.3.
+- **C-R**: split-R̂ of the per-bin T statistic < 1.05 in every bin.
+- **C-ESS**: ESS ≥ 100 in every bin (median over modes of the per-mode integrated autocorrelation time, Sokal window,
+  floored at the thinning).
+- Parameters (when sampled): truth within the central 95% interval; |posterior mean − truth| ≤ 2σ; R̂ < 1.05, ESS ≥ 100.
+
+## Test ladder
+
+| Test | Question | Data | Model | Pass criteria | Cost |
+|---|---|---|---|---|---|
+| T0 | Do library pieces do what they claim? | analytic inputs | units | pytest, per-slice tolerances | seconds–minutes |
+| T1 | Does the sampler recover a known field? (paper reproduction) | self-specified: 1LPT, RSD, b1=1, n=1e-3, a=0.5, 640 Mpc/h, 64³, seed 0 | same | C-T, C-r, C-R, C-ESS | ~1–2 h laptop |
+| T2 | Is the forward model physically right? | analytic / halofit | 1LPT, 2LPT, PM | growth, Fourier-shift and window identities to 1e-10; P_PM/P_halofit within 10% to k = 0.5 k_Nyq | minutes |
+| T3 | Does the sampler cope with non-linear models? | self-specified at a=1, real space, b=0: 2LPT and PM | same | C-T, C-r, C-R, C-ESS | 2LPT laptop hours; PM HPC |
+| T4 | Is the improved PM model accurate enough? | 256³ N-body truth, true ICs, noise-free | PM (finer particles), 2LPT | residual power / noise power ≤ 2LPT's in every bin to k_Nyq/2, and ≤ 0.1 at k ≤ 0.15 h/Mpc | minutes–HPC |
+| T5 | Field-level inference with model error | synthetic: truth z=0 field + Gaussian noise | 2LPT, PM | C-T, C-R, C-ESS; no low-k drift (split-R̂ < 1.05 in the two lowest bins); r within 0.03 of the T3 self-specified r; smoothed-likelihood variant reported | HPC |
+| T6 | Discrete tracers | NGP counts of particle subsets | best of T5 | as T5 | HPC |
+| T7 | Cosmology I | self-specified, then N-body particle subsets (T6 data) | best of T6 + Ω_m, σ8 | parameter criteria; field criteria as before | HPC |
+| T8 | Velocities as data | our N-body particles: LOS (then 3D) velocities + Gaussian noise; then LOS PVs with log-distance errors in two cases, 20% per object (FP-like) and 8% (SNe-like, at a correspondingly lower number density) | + velocity likelihood | field criteria; velocity residuals consistent with noise (χ²/N within 3σ of 1); Cosmology II: parameter criteria with velocities, and posterior widths no larger than T7's | HPC |
+| T9 | Real simulation, particles | AbacusSummit base-box sub-volumes (640 Mpc/h, 128³ mesh): particle subsets (pos, vel) vs Abacus ICs | best model + RSD + velocities | C-T, C-R on recovered ICs; Cosmology III: parameter criteria | HPC |
+| T10 | Bias | self-specified biased tracers, then AbacusSummit halos (no halo finder of our own) | + Lagrangian bias | C-T, C-R, C-ESS; parameter criteria for b1, b2, bs2, bn2 | HPC |
+| T11 | Cosmology with bias | AbacusSummit halos (pos, vel) | + bias + Ω_m, σ8 | parameter criteria for cosmology and bias; field criteria | HPC |
+| T12 | Survey window | T11 data with a final-DESI-like geometry: NGC and SGC footprints, radial selection, small-scale completeness variations, box edges | + window-aware likelihood | criteria of T11 inside the window; no edge-driven bias in parameters | HPC |
+
+## Milestones
+
+- **M1 — Infrastructure and paper reproduction.** Test/metric infrastructure, annealed start, sampling driver,
+  self-specified paper test. Passes T0 (its units) and T1. Laptop. Risk: low; slice plan `docs/plans/m1-paper-reproduction.md`.
+- **M2 — Forward-model correctness.** Re-port the cell-centre lattice, CIC paint/read deconvolutions and the
+  `lagrangian_weights` rewrite with analytic unit tests; regenerate the N-body truth with the corrected solver. Passes T2.
+  Risk: high (physics); every slice approval-gated.
+- **M3 — Self-specified non-linear models.** 2LPT and PM at a=1 without model error. Passes T3. Depends on M1, M2.
+- **M4 — Particle/mesh separation.** PM with a finer particle lattice than the mesh (config, lattice offset, paint
+  normalisation, read kernel, IC padding). Passes T4 (and T3 with the new model). Risk: high.
+- **M5 — Synthetic N-body inference.** Passes T5; decides on the smoothed/k_max likelihood from measured drift and r.
+- **M6 — Particle data.** Passes T6.
+- **M7 — Cosmology I.** Joint field + Ω_m, σ8 inference on particle data (self-specified, then N-body). Passes T7.
+- **M8 — Velocities.** Velocity likelihood on our N-body particles, ideal then realistic; repeats the cosmology test with
+  velocities (Cosmology II). Passes T8.
+- **M9 — AbacusSummit particles.** Sub-volume extraction, non-periodic handling (padding/masking), IC reading and
+  normalisation; field, velocity and cosmology inference on particle subsets (Cosmology III). Passes T9.
+- **M10 — Bias inference.** Self-specified biased tracers, then AbacusSummit halos. Passes T10.
+- **M11 — Cosmology with bias.** Joint field, bias and cosmology on AbacusSummit halos. Passes T11.
+- **M12 — Survey window.** Window-aware likelihood (mask, selection) on Abacus sub-volumes with realistic geometries.
+  Passes T12.
+
+Ordering rationale: velocities and AbacusSummit particles come before bias so no halo finder is needed for our own
+N-body truths; cosmology is tested at three stages (particles, + velocities, AbacusSummit) before bias is added.
+
+## Decisions on earlier open questions (2026-12-17)
+
+- AbacusSummit: 640 Mpc/h sub-volumes on a 128³ mesh; files and runs on NERSC, one full node per test.
+- Realistic velocities: two cases, 20% (FP-like) and 8% (SNe-like) log-distance errors, with matched number densities
+  (lower for the SNe-like case).
+- Window: a final-DESI-like footprint (NGC and SGC) with small-scale completeness variations.
+- HPC: NERSC.
+- T1 runs only at the roadmap configuration (640 Mpc/h, 64³), not at the paper's 320 Mpc/h.
+
+## Open questions for the user
+
+1. AbacusSummit specifics: which base box(es) and cosmology, which snapshot redshift, particle subsample (A/B) and halo
+   catalogue (CompaSO), and the convention/normalisation of the stored ICs. Decide before M9.
+2. Number densities for the two realistic velocity cases (FP-like and SNe-like). Decide before M8.
+3. NERSC environment: JAX with CUDA on the GPU nodes, and how runs are launched (batch scripts, walltime). Decide before
+   M4.

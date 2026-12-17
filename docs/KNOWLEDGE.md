@@ -1,0 +1,79 @@
+# FLI knowledge base
+
+What the first exploration phase (Sept–Dec 2026) established. The code it refers to is on branch
+`archive/v0-exploration` (tag `v0-exploration`), not on `main`, which was reset to the original public code (upstream
+`c0dd8cf`). Read a file there with `git show v0-exploration:<path>`. Treat this file as evidence and lessons for planning;
+nothing here is a frozen contract.
+
+## Setup and environment
+- `pip install -e .` in Python 3.10–3.12; `brew install graphviz` for `model.render()`.
+- jax_cosmo imports `pkg_resources`: needs `pip install "setuptools<81"`.
+- blackjax internals are imported (`progress_bar.gen_scan_fn`, `mcmc.adjusted_mclmc_dynamic`): pin `blackjax==1.2.5`.
+- numpyro >= 0.19 rejects `DetruncTruncNorm` (`high=inf`); numpyro 0.18 / jax 0.6 work.
+- Upstream notebook bug: the NUTS/HMC branch imports `flbench.flbench.samplers`.
+- PyCharm Community opens notebooks read-only: work in `.py` scripts.
+
+## Forward-model and painting pitfalls (all fixed in the archive; must be redone on main)
+- Particle lattice on CIC nodes gives a half-cell phase error that decorrelates grid-scale modes and worsens with PM
+  steps. Fix: lattice at cell centres (`+0.5` in `FieldLevelModel.evolve`).
+- PM forces: painted fields need deconvolving by the paint+read CIC window (sinc^4); fields read at the lattice
+  (initial velocities, LPT) by the exact cell-centre window prod cos(k_i/2) (Nyquist planes zeroed). This read kernel
+  amplifies near-Nyquist modes up to ~8000x (32% of modes >10x): never deconvolve then square.
+- `lagrangian_weights`: the deconvolve-then-CIC-read version corrupted the shear term (std 590 vs correct 0.40). Correct
+  approach: evaluate every term exactly at the cell-centre lattice with a half-cell Fourier shift, exp(i k·1/2) with
+  Nyquist planes zeroed; skipping zero-bias shear/Laplacian terms (lax.cond) cut the 1LPT gradient 0.36 s -> 0.22 s.
+- N-body velocities: growth-time units, physical v = a H(a) f(a) g(a) vel × cell size.
+- Shot noise: lattice-based simulations are sub-Poisson; subtracting V/N over-corrects (wrong at 640 Mpc/h, 64^3).
+- Validation reached: 512 Mpc/h, 128^3, 5 PM steps within ~10% of halofit to k~0.7 h/Mpc; 640 Mpc/h, 64^3:
+  P_nbody/P_lin = 0.91–1.0 up to k_Nyq.
+
+## Data / observation model
+- Truth: 640 Mpc/h, 256^3 BullFrog N-body at a=1 (`make_truth`), 10% particle subset saved with velocities.
+- Observations on a 64^3 inference mesh: synthetic = truth z=0 field CIC-deconvolved at 256^3, Fourier-truncated,
+  + Gaussian noise 1/n_bar; particles = NGP counts of a random subset (model mesh then deconvolved by one sinc so it
+  carries the NGP window; compare against a truth carrying the same window).
+- Noise model: variance 1/n_bar per cell (not (1-f)/n_sub). Counts (NGP), not CIC-deconvolved counts, avoid noise
+  amplification.
+
+## Sampler findings (MCLMC, kaiser_dyn preconditioning)
+- Reproduced Simon-Onfroy et al. 2025 (arXiv:2504.20130) self-specified test (64^3, 1LPT, RSD, b1=1, n=1e-3, a=0.5) at
+  320 and 640 Mpc/h: T~1, correct P(k), and the calibration check r_sample ≈ r_mean^2 (Gaussian posterior:
+  r_mean = sqrt(W), r_sample = W; e.g. k=0.3: 0.76^2 = 0.58 vs 0.58).
+- Kaiser-start collapse: from Kaiser draws the first ~64 MCLMC steps drag large-scale T to ~0.2 (upstream code does the
+  same); recovery takes ~1e4 steps (tau ~ 6000 steps at k=0.025).
+- Fix: annealed optimisation start (`anneal_init`): Adam on the log posterior with the likelihood residual
+  Gaussian-smoothed on radius R (8 -> 0.4 cells geometric, linear ramp to 0, exact stage at lr/10), stopping at
+  chi^2/cell <= threshold (discrepancy principle). Without the ramp the stop overshoots any threshold.
+- MAP overshoot (mirror of the collapse): optimising towards the MAP shrinks small scales and inflates large scales
+  (T up to 1.8 in the lowest bin); MCLMC removes it in ~500 steps.
+- Mechanism behind both: non-Gaussian coupling of large-scale amplitude to small-scale variance.
+- Mixing: per-mode tau ~400 steps at k=0.03 to ~60 at k=0.6 (paper test); low-k slowdown comes from non-Gaussian
+  coupling (preconditioning makes the linear posterior ~unit width at all k). Runs are only checkpoints.
+- Diagnostics worth keeping: T/r vs true linear and non-linear fields in k_f bins, per-sample T traces in the lowest
+  bins, per-mode integrated autocorrelation time (Sokal window, floored at the thinning), split-Rhat on bin T.
+
+## Model-error findings (64^3 models vs the 256^3 N-body truth, n=1e-3)
+- True IC through each model, residual power / noise power at k = 0.045, 0.081, 0.120, 0.158, 0.197, 0.236, 0.276:
+  1LPT 0.03 0.06 0.08 0.12 0.16 0.22 0.36; 2LPT 0.00 0.01 0.03 0.05 0.10 0.17 0.32; PM 5 steps 0.01 0.03 0.07 0.13
+  0.21 0.31 0.46 (10 and 20 steps worse). chi^2/cell of the truth ~1.5 for all.
+- The 64^3-particle PM model is less accurate than 2LPT and degrades with steps (grid-scale growth deficit, particle
+  undersampling): N-body inference needs particles separated from the mesh first. PM gradient ~8x 2LPT.
+- Posterior T vs true linear: 1LPT 1–3% high at k=0.04–0.2 (missing growth, compensated by inflated ICs); 2LPT within
+  ~1%. r identical for both (0.86 at k=0.1, 0.17 at k=0.31).
+- 2LPT on N-body data: the two lowest k_f bins drift (T(0.014) 1.06 -> 1.12 over 4 runs, split-Rhat 1.8, tau ~4000
+  steps). The same setup without model error (`self` data) shows no drift, 6x faster mixing and higher r.
+  Conclusion: low-k drift, slow mixing and part of the r loss come from model error, likely via small/large-scale
+  coupling. Candidate mitigations: better forward model; likelihood restricted or smoothed to large scales (untested).
+- Annealed best fits at equal chi^2: PM cannot reach chi^2/cell = 1 (floor ~1.005) and inflates large scales
+  (T ~1.34 in the lowest bin); longer LPT optimisation barely changes LPT's large scales.
+
+## Practical lessons
+- Each laptop LPT run of 8192 MCLMC steps × 4 chains ~2 h (64^3); PM ~8x per gradient.
+- Cloud workspace OOMs compiling full MCLMC loops; plain jitted steps work for checks.
+- The device shell has no JAX environment and cannot push to GitHub; Cullan pushes.
+
+## Open questions carried forward
+- Does a likelihood restricted to large scales remove the low-k drift?
+- Particle-mesh separation (ptcl_shape vs mesh_shape) for an accurate PM model.
+- Remaining grid-scale growth deficit (force deconvolution assumes sinc^4 while particles stay near the lattice).
+- Using velocities as data (likelihood extension); AbacusSummit IC availability/normalisation.

@@ -1,0 +1,296 @@
+# M1 plan: infrastructure and paper reproduction
+
+Roadmap: `docs/plans/roadmap.md` (M1; tests T0, T1). Branch: `m1-paper-reproduction` from `main`.
+
+Starting state: `main` = upstream `c0dd8cf` plus this plan, `CLAUDE.md` and `docs/KNOWLEDGE.md`, committed before Slice 1
+(planning commit, approved with this plan). Earlier implementations of the pieces below exist on tag `v0-exploration`
+(`examples/infer_init.py`: `anneal_init`, `mixing`, `autocorr_time`, `posterior`, `infer_init`; `flbench/model.py`:
+`smoothed_logpdf`); slices may port from them but the contracts here govern.
+
+Implementation profile: frontier implementer, slices individually (Slices 1 and 3 are approval-gated). Optional
+Batch A: Slices 4–5 (sampling driver and paper script) once Slice 3 is committed.
+
+Validation split: Claude runs unit tests on a copy in the cloud workspace (JAX CPU); Cullan runs pytest and the T1 script
+on his laptop (`conda activate FLI`) and returns the named output files.
+
+## Slice 1: Test and lint infrastructure
+
+### Intended Change
+- Add a `tests/` package with pytest configuration and a smoke test that builds the default `FieldLevelModel` and
+  evaluates its log density at a prior draw on a 16³ mesh.
+- Add optional `dev` dependencies (`pytest`, `ruff`) and a ruff configuration; git-ignore `outputs/`.
+
+### Acceptance Criteria
+- [ ] `pytest -q` from the repo root collects and passes the smoke test on CPU in under 2 minutes.
+- [ ] The smoke test asserts the log density at a prior draw (16³, 1LPT, seed 0) is finite.
+- [ ] `pip install -e ".[dev]"` installs pytest and ruff without changing the runtime dependency list.
+- [ ] `ruff check tests/` passes with the added configuration (line length 130).
+- [ ] `outputs/` is git-ignored.
+- Behaviour that must not change: all `flbench` code and runtime dependencies.
+
+### Authorized Surface
+- Files allowed to change:
+  - `pyproject.toml`
+  - `.gitignore`
+  - `tests/__init__.py`
+  - `tests/conftest.py`
+  - `tests/test_smoke.py`
+- Functions/classes/components allowed to change: none in `flbench/`
+- Tests allowed or expected to change: `tests/test_smoke.py` (new)
+
+### Explicit Non-Goals
+- No changes to `flbench/`, runtime dependencies or version pins.
+- No CI configuration.
+
+### Risk Flags
+- Risky surfaces touched: dependency manifest (`pyproject.toml`, optional dev extras only)
+- Approval needed before implementation: yes
+- Independent audit required: no
+- Difficulty: easy
+- Recommended Developer: frontier model, low effort
+
+### Validation Plan
+- Tests to add/update: `tests/test_smoke.py`.
+- Commands to run (and who runs them, where): Claude: `pytest -q` and `ruff check tests/` on a cloud copy; Cullan:
+  `pip install -e ".[dev]" && pytest -q` on the laptop, returning the terminal output.
+- Expected results and tolerances: 1 passed; ruff clean.
+- Lint (differential, via the `lint` skill or ruff): required.
+- Manual checks: `git diff pyproject.toml` shows only the `[project.optional-dependencies]` dev entry and the ruff/pytest
+  tool sections.
+
+### Rollback Path
+- Revert the slice commit.
+
+## Slice 2: Validation diagnostics module
+
+### Intended Change
+- Add `flbench/diagnostics.py` with pure NumPy functions:
+  - `kbins(mesh_shape, box_shape)`: k_f-wide bin edges up to k_Nyq and per-mode bin indices (rfft layout).
+  - `bin_stats(samples, truth, box_shape)`: per-bin T and r of each sample vs the truth, and of the sample mean.
+  - `autocorr_time(x)`: integrated autocorrelation time along the sample axis, chain-averaged, Sokal window (c=5).
+  - `mode_ess(samples, box_shape, thinning, n_modes=128, seed=0)`: per-bin median τ over up to `n_modes` random modes
+    (real and imaginary parts), floored at the thinning interval, and ESS.
+  - `split_rhat(x)`: split-R̂ over chains for a per-bin statistic.
+  - `check_criteria(...)`: evaluates C-T, C-r, C-R, C-ESS for k < k_Nyq/2 and returns a JSON-serialisable dict of
+    measured values, thresholds and pass/fail per criterion and per bin.
+
+### Acceptance Criteria
+- [ ] `autocorr_time` on AR(1) chains with ρ = 0.9 (4 chains × 4000 samples, seed 0) returns τ within 15% of 19.
+- [ ] `autocorr_time` on independent Gaussian samples returns τ within 0.2 of 1.
+- [ ] `split_rhat` returns < 1.01 for 4 independent N(0,1) chains of 2000 and > 1.1 when one chain is shifted by 1.
+- [ ] For Wiener-filter posterior draws of a Gaussian field with known per-mode W (32³, analytic), `bin_stats` gives
+      r_mean within 0.03 of √W and r_sample within 0.03 of W in every bin with ≥ 50 modes.
+- [ ] `check_criteria` marks a criterion failed when any in-range bin exceeds its threshold, uses the 0.03 T tolerance
+      for the two lowest bins only, and ignores bins with k ≥ k_Nyq/2.
+- [ ] `check_criteria` output round-trips through `json.dumps` without custom encoders.
+- Inputs: real fields of shape (chains, samples, *mesh) or (*mesh), float32 or float64; periodic cubic or rectangular
+  boxes.
+
+### Authorized Surface
+- Files allowed to change:
+  - `flbench/diagnostics.py`
+  - `tests/test_diagnostics.py`
+- Functions/classes/components allowed to change: new module only
+- Tests allowed or expected to change: `tests/test_diagnostics.py` (new)
+
+### Explicit Non-Goals
+- No plotting; no changes to `flbench/metrics.py` (its spectra stay as they are).
+- No dependence on JAX in this module.
+
+### Risk Flags
+- Risky surfaces touched: none
+- Approval needed before implementation: no
+- Independent audit required: no
+- Difficulty: moderate
+- Recommended Developer: frontier model
+
+### Validation Plan
+- Tests to add/update: `tests/test_diagnostics.py` covering every criterion above.
+- Commands to run (and who runs them, where): Claude: `pytest -q tests/test_diagnostics.py` on a cloud copy; Cullan:
+  same on the laptop.
+- Expected results and tolerances: as in the acceptance criteria; whole file < 60 s.
+- Lint (differential, via the `lint` skill or ruff): required.
+- Manual checks: none.
+
+### Rollback Path
+- Revert the slice commit (new files only).
+
+## Slice 3: Smoothed log posterior and annealed initialisation
+
+### Intended Change
+- Add `FieldLevelModel.smoothed_logpdf(params, r)`: the log posterior with the likelihood residual (obs − gxy_mesh)
+  Gaussian-smoothed on radius r [Mpc/h], returning (value, exact χ² per cell); requires the model conditioned on obs and
+  not blocked.
+- Add `flbench/anneal.py` with `anneal_init(model, obs, cond, init, n_anneal=256, n_ramp=64, n_final=256, r_max=8.,
+  r_min=0.4, lr=0.05, lr_final=0.1, chi2_stop=1., return_hist=False)`: Adam ascent of `smoothed_logpdf` with R from
+  r_max to r_min cells (geometric), linear ramp to 0, exact stage at lr·lr_final; each chain stops at the first step with
+  exact χ²/cell ≤ chi2_stop; chains optimised in sequence (`lax.map`); prints stop step and χ² per chain.
+
+### Acceptance Criteria
+- [ ] `smoothed_logpdf(x, 0.)[0]` equals `logpdf(x)` to relative 1e-10 (16³, 1LPT, prior draw, float64).
+- [ ] The returned χ²/cell at the true field of a self-specified 16³ dataset is within 0.1 of 1.
+- [ ] On a self-specified 32³ dataset (320 Mpc/h, 1LPT, a=0.5, n=1e-3 so 1 tracer per cell, seed 0), `anneal_init`
+      from a Kaiser draw stops with χ²/cell within 0.01 below chi2_stop = 1.
+- [ ] With `chi2_stop=0` it runs all n_anneal + n_ramp + n_final steps and its returned history has that length.
+- [ ] `anneal_init` returns positions with the same pytree structure, shapes and dtypes as `init`.
+- [ ] Model behaviour is unchanged: `logpdf`, `predict` and `reparam` give identical values before and after the slice
+      for a fixed draw (16³).
+- Inputs: `init` with a leading chain axis; field observable; temp = 1.
+
+### Authorized Surface
+- Files allowed to change:
+  - `flbench/model.py`
+  - `flbench/anneal.py`
+  - `tests/test_anneal.py`
+- Functions/classes/components allowed to change: new method `FieldLevelModel.smoothed_logpdf` and the imports it needs;
+  new module `flbench/anneal.py`
+- Tests allowed or expected to change: `tests/test_anneal.py` (new)
+
+### Explicit Non-Goals
+- No change to existing `FieldLevelModel` methods, priors, likelihood or preconditioning.
+- No sampler changes; no plotting.
+
+### Risk Flags
+- Risky surfaces touched: public model API (`flbench/model.py`, additive method)
+- Approval needed before implementation: yes
+- Independent audit required: no
+- Difficulty: moderate
+- Recommended Developer: frontier model
+
+### Validation Plan
+- Tests to add/update: `tests/test_anneal.py`.
+- Commands to run (and who runs them, where): Claude: `pytest -q tests/test_anneal.py` on a cloud copy; Cullan: same on
+  the laptop, returning the output.
+- Expected results and tolerances: as in the acceptance criteria; file < 5 min on CPU.
+- Lint (differential, via the `lint` skill or ruff): required.
+- Manual checks: `git diff flbench/model.py` adds only the new method and imports.
+
+### Rollback Path
+- Revert the slice commit.
+
+## Slice 4: Sampling driver
+
+### Intended Change
+- Add `flbench/inference.py` with `sample_field(model, obs, cond, init, out_dir, n_warmup=256, desired_energy_var=1e-6,
+  eval_per_ess=1e3, n_samples=128, thinning=64, chunk=16, n_runs=1, resume=False, seed=42)` built on the existing
+  `get_mclmc_warmup`/`get_mclmc_run`: warmup tunes the step size from blackjax's default start, L = 0.4·eval_per_ess/2·step;
+  samples saved per run as `run_{i}.npz` (real-space initial field at a=1, float32, (chains, samples, *mesh), plus log
+  density and energy diagnostics), `warmup.npz` and `last_state.p`; `resume=True` continues from `last_state.p` without
+  warmup and appends runs; prints a cost estimate from a timed gradient. Returns the total number of runs on disk.
+- Add `load_samples(out_dir, n_burn)` returning (chains, samples, *mesh) after burn-in.
+
+### Acceptance Criteria
+- [ ] On a self-specified 16³ model with 2 chains, `sample_field(n_warmup=16, n_samples=32, thinning=2, chunk=16)` writes
+      `warmup.npz`, `run_1.npz` and `last_state.p`, with `init_field` shaped (2, 32, 16, 16, 16) and finite.
+- [ ] A second call with `resume=True, n_runs=1` writes `run_2.npz`, runs no warmup, and returns 2.
+- [ ] `load_samples(out_dir, n_burn=8)` returns shape (2, 56, 16, 16, 16).
+- [ ] The last saved sample of chain 0 equals the real-space initial field computed from the chain-0 position stored in
+      `last_state.p` (relative 1e-6).
+- Inputs: `init` with a leading chain axis; `n_samples` a multiple of `chunk`.
+
+### Authorized Surface
+- Files allowed to change:
+  - `flbench/inference.py`
+  - `tests/test_inference.py`
+- Functions/classes/components allowed to change: new module only
+- Tests allowed or expected to change: `tests/test_inference.py` (new)
+
+### Explicit Non-Goals
+- No changes to `flbench/samplers.py` or other samplers; no parameter (cosmology/bias) sampling; no plotting.
+
+### Risk Flags
+- Risky surfaces touched: none
+- Approval needed before implementation: no
+- Independent audit required: no
+- Difficulty: moderate
+- Recommended Developer: frontier model
+
+### Validation Plan
+- Tests to add/update: `tests/test_inference.py`.
+- Commands to run (and who runs them, where): Cullan: `pytest -q tests/test_inference.py` on the laptop (the cloud
+  workspace may run out of memory compiling MCLMC loops; Claude tries a cloud copy first).
+- Expected results and tolerances: as in the acceptance criteria; file < 5 min on CPU.
+- Lint (differential, via the `lint` skill or ruff): required.
+- Manual checks: none.
+
+### Rollback Path
+- Revert the slice commit (new files only).
+
+## Slice 5: Paper reproduction script (T1)
+
+### Intended Change
+- Add `scripts/paper_test.py`: builds the self-specified T1 setup (default config with box 640 Mpc/h, 64³, 1LPT, RSD
+  along z, b1=1 Lagrangian bias, n=1e-3, a_obs=0.5, cosmology and biases fixed at truth, data seed 0), Kaiser draws for
+  4 chains, `anneal_init`, `sample_field` (4 chains, 1 run of 128 samples × thinning 64, warmup 256), burn-in 1/8;
+  writes to `outputs/paper_test/`: run files, `metrics.json` from `check_criteria`, `result.png` (true vs posterior-mean
+  initial-field slices; P(k), T(k), r(k) of samples and mean vs truth), `trace.png` (per-sample T in the four lowest
+  bins per chain), `ess.png` (τ and ESS per bin). Command-line options: `--out`, `--resume`, `--n-runs`, `--plots-only`.
+
+### Acceptance Criteria
+- [ ] `python scripts/paper_test.py --smoke` (16³, 2 chains, 64 steps) completes in under 5 minutes on the laptop and
+      writes `metrics.json` and the three figures.
+- [ ] The full run's `metrics.json` reports C-T, C-r, C-R and C-ESS all passing (roadmap defaults, k < k_Nyq/2).
+- [ ] `metrics.json` records the config, data seed, sampler settings, anneal stop step and χ² per chain, git commit hash
+      and run time.
+- [ ] `--plots-only` regenerates the figures and `metrics.json` from saved runs without sampling.
+- Inputs: defaults as stated; `--n-runs` ≥ 1.
+- Behaviour that must not change: library modules from Slices 2–4.
+
+### Authorized Surface
+- Files allowed to change:
+  - `scripts/paper_test.py`
+- Functions/classes/components allowed to change: new script only
+- Tests allowed or expected to change: none (the run is the test)
+
+### Explicit Non-Goals
+- No changes to `flbench/`; no 2LPT/PM or N-body data; no tuning of thresholds to make the test pass.
+
+### Risk Flags
+- Risky surfaces touched: none
+- Approval needed before implementation: no
+- Independent audit required: no
+- Difficulty: moderate
+- Recommended Developer: frontier model
+
+### Validation Plan
+- Tests to add/update: none.
+- Commands to run (and who runs them, where): Cullan, laptop: `python scripts/paper_test.py --smoke`, then
+  `python scripts/paper_test.py` (~1–2 h); return `outputs/paper_test/metrics.json` and the three figures.
+- Expected results and tolerances: all four criteria pass. If one fails, the slice is not accepted: report which bins
+  fail and by how much; do not loosen thresholds (a threshold change is a roadmap amendment for Cullan).
+- Lint (differential, via the `lint` skill or ruff): required.
+- Manual checks: figures show T ≈ 1 and r_sample ≈ r_mean² across k; trace shows no burn-in transient after 1/8.
+
+### Rollback Path
+- Revert the slice commit (new file only).
+
+## Next chat prompt (Mode A)
+
+```md
+Plan file: docs/plans/m1-paper-reproduction.md
+Scope: Slice 1
+Supervision: checkpointed — I am present: ask me before coding an approval-flagged slice and before each commit
+Reviewers (optional): self-audit
+
+Read the full plan file and the project guide first (and HANDOFF.md if it exists). If a slice receipt in scope is incomplete or the plan state is unclear, stop and tell me before coding.
+
+Work on the plan's feature branch; if none exists, create one and tell me the name.
+
+Act as the Developer: keep implementation, validation, Git operations and commits with you. Use a read-only Reviewer only for investigation, drift audit and code review. If none is configured, self-audit and record that provenance; for a slice whose Risk Flags say `Independent audit required: yes`, stop and report instead of self-auditing.
+
+For each slice or batch in scope, in plan order:
+1. Restate the frozen contract (authorized surface + non-goals).
+2. If the slice is approval-flagged, stop before coding: checkpointed, get my approval; autonomous, end the run and report.
+3. Apply the scoped-implementation skill.
+4. Apply the drift-audit skill; report the verdict and who performed it before any quality review.
+5. If it fails, fix the drift inside the contract and re-audit; if it cannot be fixed inside the contract, stop and report.
+6. On a pass, apply the code-review skill; record who performed it.
+7. Collect every finding of the round before fixing (checkpointed: show me first), fix as one batch, re-run the relevant gate; stop iterating once reviews return only converged minor findings, recording residuals.
+8. Commit with the commit skill: checkpointed, ask me first; autonomous, only a slice that passed validation, drift audit and code review.
+
+Validation I must run (my laptop or the HPC): give me the exact commands and the files to send back, then wait; judge from the outputs, never from my summary alone.
+
+Stop early on a blocker, an unapproved scope change, a gate or validation failure unfixable inside the contract, or context pressure. At the end of the scope, or on any stop with slices remaining, use the handoff skill. When the plan is complete, use the report skill for a final report with gate results and audit provenance per slice, validation, and residuals.
+
+Confirm before starting: plan file read, scope, supervision, branch, first slice. Then begin.
+```
