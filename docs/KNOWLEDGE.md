@@ -81,6 +81,14 @@ nothing here is a frozen contract.
   1% / 2% / 5% with probability 0.44 / 0.99 / 1.00. Adding |mean z over bins| · √n_bins ≤ 3 (sd 1.04): ideal pass 94%,
   flags 1% / 2% with 0.92 / 1.00.
 - r_sample − r_mean² scatters by 0.002–0.005 per bin: |dr| ≤ 0.015 passes 99% (failures only in the lowest bin).
+- C-χ (same linear setup, separate simulation not in `criteria_null.py`, 200 realizations × 100 samples): q = residual
+  power / noise power has mean 1.00 in every bin for exact samples; over data sets it scatters by 0.036 (lowest bin), 0.018,
+  0.017, ... 0.005 at k ≈ 0.14 h/Mpc, and by 0.002 (R = 6.4 Mpc/h) to 0.010 (40 Mpc/h) when smoothed. A fixed ±0.05 per bin
+  fails an ideal sampler 19% of the time (80 realizations).
+- C-χ as adopted (0.5·√(2/n_modes) per bin, 0.03 smoothed) fails: ideal 1%; posterior width −2% 100%; best fit without
+  scatter 100%; T bias −2% 18%, −5% 100%.
+- χ²/cell = 1 does not imply a fit at the noise level on each scale: the annealed start at T1 has residual/noise power 0.35
+  for k < k_Nyq/2, 0.76 up to k_Nyq and ≥ 1.26 beyond.
 - Caveat: linear Gaussian posterior; the 1LPT posterior of T1 is mildly non-Gaussian.
 
 ## Practical lessons

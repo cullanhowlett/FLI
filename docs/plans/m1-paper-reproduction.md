@@ -230,26 +230,34 @@ of the criteria). Slice 3: `scripts/anneal_summary.py`.
   4 chains, `anneal_init`, `sample_field` (4 chains, 1 run of 128 samples × thinning 64, warmup 256), burn-in 1/8;
   writes to `outputs/paper_test/`: run files, `metrics.json` from `check_criteria`, `result.png` (true vs posterior-mean
   initial-field slices; P(k), T(k), r(k) of samples and mean vs truth), `trace.png` (per-sample T in the four lowest
-  bins per chain), `ess.png` (τ and ESS per bin). Command-line options: `--out`, `--resume`, `--n-runs`, `--plots-only`.
+  bins per chain), `ess.png` (τ and ESS per bin), `residual.png` (residual/noise power per bin and vs smoothing scale, with
+  the C-χ tolerances). Command-line options: `--out`, `--resume`, `--n-runs`, `--plots-only`.
+- Add C-χ (roadmap definition) to `flbench/diagnostics.py`: NumPy only, taking the data, the predicted galaxy field of each
+  sample and the noise power; reported by `check_criteria` when these are given. `paper_test.py` computes the predictions.
 
 ### Acceptance Criteria
 - [ ] `python scripts/paper_test.py --smoke` (16³, 2 chains, 64 steps) completes in under 5 minutes on the laptop and
-      writes `metrics.json` and the three figures.
-- [ ] The full run's `metrics.json` reports C-T, C-r, C-R and C-ESS all passing (roadmap defaults, k < k_Nyq/2).
+      writes `metrics.json` and the four figures.
+- [ ] The full run's `metrics.json` reports C-T, C-r, C-R, C-ESS and C-χ all passing (roadmap defaults, k < k_Nyq/2).
+- [ ] C-χ on exact posterior samples of a linear Gaussian model (fixed seed) passes; the same samples with their scatter
+      about the posterior mean removed fail, as does a residual with the wrong power in a single bin.
+- [ ] Without the data and predictions, `check_criteria` returns the same output as before.
 - [ ] `metrics.json` records the config, data seed, sampler settings, anneal stop step and χ² per chain, git commit hash
       and run time.
 - [ ] `--plots-only` regenerates the figures and `metrics.json` from saved runs without sampling.
 - Inputs: defaults as stated; `--n-runs` ≥ 1.
-- Behaviour that must not change: library modules from Slices 2–4.
+- Behaviour that must not change: library modules from Slices 2–4, apart from the C-χ addition.
 
 ### Authorized Surface
 - Files allowed to change:
   - `scripts/paper_test.py`
-- Functions/classes/components allowed to change: new script only
-- Tests allowed or expected to change: none (the run is the test)
+  - `flbench/diagnostics.py`
+  - `tests/test_diagnostics.py`
+- Functions/classes/components allowed to change: new script; in `diagnostics.py`, a new C-χ function and `check_criteria`
+- Tests allowed or expected to change: `tests/test_diagnostics.py` (C-χ tests added; existing tests unchanged)
 
 ### Explicit Non-Goals
-- No changes to `flbench/`; no 2LPT/PM or N-body data; no tuning of thresholds to make the test pass.
+- No other changes to `flbench/`; no 2LPT/PM or N-body data; no tuning of thresholds to make the test pass.
 
 ### Risk Flags
 - Risky surfaces touched: none
@@ -259,17 +267,18 @@ of the criteria). Slice 3: `scripts/anneal_summary.py`.
 - Recommended Developer: frontier model
 
 ### Validation Plan
-- Tests to add/update: none.
-- Commands to run (and who runs them, where): Claude, locally in `FLI`: `python scripts/paper_test.py --smoke`; then
-  Cullan, laptop: `python scripts/paper_test.py` (~1–2 h). Claude reads `outputs/paper_test/metrics.json` and the three
+- Tests to add/update: `tests/test_diagnostics.py` (C-χ).
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: `pytest -q tests/test_diagnostics.py` and
+  `python scripts/paper_test.py --smoke`; then
+  Cullan, laptop: `python scripts/paper_test.py` (~1–2 h). Claude reads `outputs/paper_test/metrics.json` and the four
   figures.
-- Expected results and tolerances: all four criteria pass. If one fails, the slice is not accepted: report which bins
+- Expected results and tolerances: all five criteria pass. If one fails, the slice is not accepted: report which bins
   fail and by how much; do not loosen thresholds (a threshold change is a roadmap amendment for Cullan).
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: figures show T ≈ 1 and r_sample ≈ r_mean² across k; trace shows no burn-in transient after 1/8.
 
 ### Rollback Path
-- Revert the slice commit (new file only).
+- Revert the slice commit.
 
 ## Next chat prompt (Mode A)
 

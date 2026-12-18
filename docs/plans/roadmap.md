@@ -53,6 +53,12 @@ For posterior samples after burn-in, against the true field, in k_f-wide bins wi
 - **C-R**: split-R̂ of the per-bin T statistic < 1.05 in every bin.
 - **C-ESS**: ESS ≥ 100 in every bin (median over modes of the per-mode integrated autocorrelation time, Sokal window,
   floored at the thinning).
+- **C-χ** (data with known Gaussian noise, inferred with the model that generated them): q = power of (data − model
+  prediction of a sample) / noise power, averaged over samples; exact posterior samples give 1 at every scale. Required:
+  |q(k) − 1| ≤ 0.5·√(2/n_modes) in every bin, with n_modes the number of real degrees of freedom in the bin, and
+  |q_R − 1| ≤ 0.03 for R = 1/k_max, 10, 15, 20, 30, 40 Mpc/h (those ≥ 1/k_max), where k_max = k_Nyq/2 and q_R is the mean
+  of q over modes with k < k_max weighted by exp(−k²R²). Passes an ideal sampler 99% of the time; always flags a
+  posterior 2% too narrow. Weak on small amplitude errors, which C-T covers.
 - Parameters (when sampled): truth within the central 95% interval; |posterior mean − truth| ≤ 2σ; R̂ < 1.05, ESS ≥ 100.
 
 ## Test ladder
@@ -60,9 +66,9 @@ For posterior samples after burn-in, against the true field, in k_f-wide bins wi
 | Test | Question | Data | Model | Pass criteria | Cost |
 |---|---|---|---|---|---|
 | T0 | Do library pieces do what they claim? | analytic inputs | units | pytest, per-slice tolerances | seconds–minutes |
-| T1 | Does the sampler recover a known field? (paper reproduction) | self-specified: 1LPT, RSD, b1=1, n=1e-3, a=0.5, 640 Mpc/h, 64³, seed 0 | same | C-T, C-r, C-R, C-ESS | ~1–2 h laptop |
+| T1 | Does the sampler recover a known field? (paper reproduction) | self-specified: 1LPT, RSD, b1=1, n=1e-3, a=0.5, 640 Mpc/h, 64³, seed 0 | same | C-T, C-r, C-R, C-ESS, C-χ | ~1–2 h laptop |
 | T2 | Is the forward model physically right? | analytic / halofit | 1LPT, 2LPT, PM | growth, Fourier-shift and window identities to 1e-10; P_PM/P_halofit within 10% to k = 0.5 k_Nyq | minutes |
-| T3 | Does the sampler cope with non-linear models? | self-specified at a=1, real space, b=0: 2LPT and PM | same | C-T, C-r, C-R, C-ESS | 2LPT laptop hours; PM HPC |
+| T3 | Does the sampler cope with non-linear models? | self-specified at a=1, real space, b=0: 2LPT and PM | same | C-T, C-r, C-R, C-ESS, C-χ | 2LPT laptop hours; PM HPC |
 | T4 | Is the improved PM model accurate enough? | 256³ N-body truth, true ICs, noise-free | PM (finer particles), 2LPT | residual power / noise power ≤ 2LPT's in every bin to k_Nyq/2, and ≤ 0.1 at k ≤ 0.15 h/Mpc | minutes–HPC |
 | T5 | Field-level inference with model error | synthetic: truth z=0 field + Gaussian noise | 2LPT, PM | C-T, C-R, C-ESS; no low-k drift (split-R̂ < 1.05 in the two lowest bins); r within 0.03 of the T3 self-specified r; smoothed-likelihood variant reported | HPC |
 | T6 | Discrete tracers | NGP counts of particle subsets | best of T5 | as T5 | HPC |
@@ -109,6 +115,8 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
 - 2026-12-18: C-T scaled by the posterior width (per-bin |z| ≤ 3 plus a bin-averaged |z| check) and C-r tightened to
   0.015, from the ideal-sampler null distribution at the T1 setup (`scripts/criteria_null.py`; numbers in
   `docs/KNOWLEDGE.md`).
+- 2026-12-18: C-χ added (T1, T3): the fit to the data must be at the noise level on every scale down to 1/k_max, not only
+  on average. Tolerances from 200 ideal-sampler realizations (numbers in `docs/KNOWLEDGE.md`).
 
 ## Open questions for the user
 
