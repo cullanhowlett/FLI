@@ -280,6 +280,55 @@ smaller scales are covered by the summary statistics and criteria. Slice 3: `scr
 ### Rollback Path
 - Revert the slice commit.
 
+## Slice 6: Independence from the starting point (T1 from Kaiser draws)
+
+Starts only once the full T1 run of Slice 5 passes. The annealed chains start almost identical (correlation ≥ 0.998 with each
+other), so their split-R̂ alone is a weak convergence test. Chains from Kaiser draws first collapse to T ~ 0.2 on large scales
+and recover in ~1e4 steps (`docs/KNOWLEDGE.md`): reaching the same posterior from there shows that the start does not matter.
+
+### Intended Change
+- `scripts/paper_test.py`: option `--init kaiser` (start the sampler from the Kaiser draws, skipping `anneal_init`; default
+  `anneal`), an option for the number of burn-in runs, and a comparison mode that takes the two output directories.
+- The comparison writes `comparison.json` (split-R̂ of the per-bin T over the chains of both directories) and `comparison.png`
+  (T in the lowest bins against step for all chains, burn-in included; T(k) and r(k) of both sets).
+
+### Acceptance Criteria
+- [ ] `python scripts/paper_test.py --smoke --init kaiser` and the comparison of two smoke runs complete and write their files.
+- [ ] Without the new options the script behaves as in Slice 5.
+- [ ] Full run: 4 chains from Kaiser draws, T1 data and sampler settings of Slice 5, 4 runs of 128 samples × thinning 64, the
+      first 2 runs dropped as burn-in: C-T, C-r, C-R, C-ESS and C-χ all pass.
+- [ ] Split-R̂ of T < 1.05 in every bin (k < k_Nyq/2) over the 8 chains, annealed and Kaiser, after their burn-in.
+- [ ] The tuned step size is reported next to that of Slice 5 (the warmup starts from the Kaiser draws too).
+- Behaviour that must not change: `flbench/`, and the output of Slice 5's run.
+
+### Authorized Surface
+- Files allowed to change:
+  - `scripts/paper_test.py`
+- Functions/classes/components allowed to change: as needed for the two options and the comparison
+- Tests allowed or expected to change: none (the run is the test)
+
+### Explicit Non-Goals
+- No changes to `flbench/`; no mixing of starts within a run; no tuning of thresholds to make the test pass.
+
+### Risk Flags
+- Risky surfaces touched: none
+- Approval needed before implementation: no
+- Independent audit required: no
+- Difficulty: low
+- Recommended Developer: frontier model
+
+### Validation Plan
+- Tests to add/update: none.
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: the smoke runs; then Cullan, laptop: the full run
+  (~8 h from earlier timings, resumable run by run). Claude reads the JSON files and figures.
+- Expected results and tolerances: as in the acceptance criteria. On failure: if the T traces still drift towards the annealed
+  chains, the test is inconclusive and needs more runs; if they have settled elsewhere, T1 is in doubt and M1 stops there.
+- Lint (differential, via the `lint` skill or ruff): required.
+- Manual checks: the figure shows the collapse and recovery of the Kaiser chains within the burn-in.
+
+### Rollback Path
+- Revert the slice commit.
+
 ## Next chat prompt (Mode A)
 
 ```md

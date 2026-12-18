@@ -82,7 +82,7 @@ For posterior samples after burn-in, against the true field, in k_f-wide bins wi
 ## Milestones
 
 - **M1 — Infrastructure and paper reproduction.** Test/metric infrastructure, annealed start, sampling driver,
-  self-specified paper test. Passes T0 (its units) and T1. Laptop. Risk: low; slice plan `docs/plans/m1-paper-reproduction.md`.
+  self-specified paper test. Passes T0 (its units) and T1, the latter also from Kaiser-draw starts (Slice 6). Laptop. Risk: low; slice plan `docs/plans/m1-paper-reproduction.md`.
 - **M2 — Forward-model correctness.** Re-port the cell-centre lattice, CIC paint/read deconvolutions and the
   `lagrangian_weights` rewrite with analytic unit tests; regenerate the N-body truth with the corrected solver. Passes T2.
   Risk: high (physics); every slice approval-gated.
@@ -117,6 +117,8 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
   `docs/KNOWLEDGE.md`).
 - 2026-12-18: C-χ added (T1, T3): the fit to the data must be at the noise level on every scale down to 1/k_max, not only
   on average. Tolerances from 200 ideal-sampler realizations (numbers in `docs/KNOWLEDGE.md`).
+- 2026-12-18: T1 is repeated from Kaiser-draw starts (M1 Slice 6), as the annealed chains start almost identical and their
+  split-R̂ alone is a weak convergence test. M1 is complete when both pass.
 
 ## Open questions for the user
 
