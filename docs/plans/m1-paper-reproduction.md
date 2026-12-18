@@ -13,6 +13,10 @@ Batch A: Slices 4–5 (sampling driver and paper script) once Slice 3 is committ
 Validation split: Claude runs pytest, ruff and short scripts (including the T1 `--smoke` run) locally in the conda env
 `FLI` (CPU JAX); Cullan runs the full T1 script on the same laptop, and Claude reads the named output files.
 
+Summary figures: from Slice 3 on, each slice's results come with a summary figure under `outputs/` (git-ignored), shown to
+Cullan before commit approval. Maps are one grid cell thick and smoothed on R = 1/k_max, with k_max = k_Nyq/2 (the limit
+of the criteria). Slice 3: `scripts/anneal_summary.py`.
+
 ## Slice 1: Test and lint infrastructure
 
 ### Intended Change
