@@ -122,7 +122,7 @@ Validation split: Claude runs pytest, ruff and short scripts (including the T1 `
 - Add `FieldLevelModel.smoothed_logpdf(params, r)`: the log posterior with the likelihood residual (obs − gxy_mesh)
   Gaussian-smoothed on radius r [Mpc/h], returning (value, exact χ² per cell); requires the model conditioned on obs and
   not blocked.
-- Add `flbench/anneal.py` with `anneal_init(model, obs, cond, init, n_anneal=256, n_ramp=64, n_final=256, r_max=8.,
+- Add `flbench/anneal.py` with `anneal_init(model, obs, cond, init, n_anneal=256, n_ramp=256, n_final=256, r_max=8.,
   r_min=0.4, lr=0.05, lr_final=0.1, chi2_stop=1., return_hist=False)`: Adam ascent of `smoothed_logpdf` with R from
   r_max to r_min cells (geometric), linear ramp to 0, exact stage at lr·lr_final; each chain stops at the first step with
   exact χ²/cell ≤ chi2_stop; chains optimised in sequence (`lax.map`); prints stop step and χ² per chain.

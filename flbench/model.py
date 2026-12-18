@@ -17,7 +17,7 @@ from jaxpm.painting import cic_paint
 from jax_cosmo import Cosmology
 from flbench.bricks import (samp2base, samp2base_mesh, get_cosmology, lin_power_mesh, 
                                lagrangian_weights, rsd, kaiser_boost, kaiser_model, kaiser_posterior)
-from flbench.nbody import lpt, nbody_bf, nbody_bf_scan
+from flbench.nbody import lpt, nbody_bf, nbody_bf_scan, rfftk
 from flbench.metrics import spectrum, powtranscoh, deconv_paint
 from flbench.utils import ydump, yload, ysafe_dump, ysafe_load
 
@@ -411,6 +411,20 @@ class FieldLevelModel(Model):
             # Gaussian noise
             obs_mesh = sample('obs', dist.Normal(mesh, (temp / self.gxy_count)**.5))
             return obs_mesh # NOTE: mesh is 1+delta_obs
+
+
+    def smoothed_logpdf(self, params, r=0.):
+        """
+        Log posterior with the likelihood residual (obs - gxy_mesh) Gaussian-smoothed on radius r [Mpc/h], i.e. with the
+        noise variance of mode k inflated by exp(k^2 r^2), and the exact chi^2 per cell (~1 at the truth).
+        Needs the model conditioned on obs and not blocked. Field observable, temp=1.
+        """
+        logp, tr = log_density(self.model, (), {}, params)
+        res = tr['obs']['value'] - tr['gxy_mesh']['value']
+        kk = sum((ki * (m / b))**2 for ki, m, b in zip(rfftk(self.mesh_shape), self.mesh_shape, self.box_shape)) # (h/Mpc)^2
+        res_s = jnp.fft.irfftn(jnp.fft.rfftn(res) * jnp.exp(-kk * r**2 / 2), s=res.shape)
+        # Swap the exact chi^2 for that of the smoothed residual
+        return logp + self.gxy_count / 2 * (jnp.sum(res**2) - jnp.sum(res_s**2)), self.gxy_count * jnp.mean(res**2)
 
 
 
