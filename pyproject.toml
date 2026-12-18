@@ -18,5 +18,17 @@ readme = "README.md"
 requires-python = ">=3.8"
 urls = {Repository="https://github.com/hsimonfroy/benchmark-field-level"} # Documentation=""
 
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
 [tool.setuptools]
 packages = ["flbench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+
+[tool.ruff.format]
+quote-style = "single"
