@@ -72,6 +72,34 @@ def bin_stats(samples, truth, box_shape):
     }
 
 
+def residual_power(obs, preds, noise_var, box_shape, radii=(10.0, 15.0, 20.0, 30.0, 40.0)):
+    """
+    Power of obs - preds over the power of the white noise in obs (variance noise_var per cell), as a dict: q of each
+    prediction, (*batch, bins); q_smooth, (*batch, radii), the mean of q over the modes with k < k_max = k_Nyq / 2 weighted
+    by exp(-k^2 R^2), i.e. q after Gaussian smoothing, for R = 1 / k_max and the radii above it; k, n_modes as in bin_stats.
+    Averaged over exact posterior samples, all expected values are 1.
+    """
+    obs = np.asarray(obs, dtype=float)
+    (kedges, ibin), (k, wts) = kbins(obs.shape, box_shape), _kmesh(obs.shape, box_shape)
+    k_max, n_bins = _knyq(obs.shape, box_shape) / 2, len(kedges) - 1
+    radii = np.array([1 / k_max] + [r for r in radii if r > 1 / k_max * (1 + 1e-9)])
+    use, low = ibin >= 0, (k > 0) & (k < k_max * (1 - 1e-9))
+    kernels = wts[low] * np.exp(-((radii[:, None] * k[low]) ** 2))
+    n_modes = np.bincount(ibin[use], wts[use], n_bins)
+    batch, q, q_smooth = np.shape(preds)[:-3], [], []
+    for pred in np.reshape(preds, (-1, *obs.shape)):  # one at a time, to limit memory
+        ratio = np.abs(np.fft.rfftn(obs - pred)) ** 2 / obs.size / noise_var
+        q.append(np.bincount(ibin[use], (wts * ratio)[use], n_bins) / n_modes)
+        q_smooth.append(kernels @ ratio[low] / kernels.sum(1))
+    return {
+        'k': (kedges[1:] + kedges[:-1]) / 2,
+        'n_modes': n_modes,
+        'q': np.reshape(q, (*batch, n_bins)),
+        'radii': radii,
+        'q_smooth': np.reshape(q_smooth, (*batch, len(radii))),
+    }
+
+
 def autocorr_time(x, c=5.0):
     """
     Integrated autocorrelation time, in samples, of x of shape (chains, samples, ...), from the chain-averaged
@@ -132,13 +160,30 @@ def _jsonable(x):
 
 
 def check_criteria(
-    samples, truth, box_shape, thinning, z_max=3.0, dr_max=0.015, r_min=0.3, rhat_max=1.05, ess_min=100.0, n_modes=128, seed=0
+    samples,
+    truth,
+    box_shape,
+    thinning,
+    z_max=3.0,
+    dr_max=0.015,
+    r_min=0.3,
+    rhat_max=1.05,
+    ess_min=100.0,
+    n_modes=128,
+    seed=0,
+    obs=None,
+    preds=None,
+    noise_var=None,
+    chi_max=0.5,
+    chi_smooth_max=0.03,
 ):
     """
     Evaluate the field criteria C-T, C-r, C-R, C-ESS on post-burn-in samples, in the bins centered at k < k_Nyq / 2.
 
     Return a JSON-serialisable dict with, per criterion, the value, threshold and pass of each bin (lists over k, None
     where not finite or not tested) and the overall pass. Undefined values and criteria with no tested bin fail.
+
+    C-chi is added when the data obs, the predictions preds of the samples and the noise variance per cell are given.
     """
     stats = bin_stats(samples, truth, box_shape)
     tau, ess = mode_ess(samples, box_shape, thinning, n_modes=n_modes, seed=seed)
@@ -175,5 +220,21 @@ def check_criteria(
         'C-R': criterion(rhat, rhat_max, rhat < rhat_max),
         'C-ESS': criterion(ess, ess_min, ess >= ess_min, tau=tau),
     }
+    if preds is not None:
+        res = residual_power(obs, preds, noise_var, box_shape)
+        q, q_smooth = (res[name].reshape(-1, res[name].shape[-1]).mean(0) for name in ('q', 'q_smooth'))
+        dq, threshold, dq_smooth = np.abs(q[sel] - 1), chi_max * (2 / res['n_modes'][sel]) ** 0.5, np.abs(q_smooth - 1)
+        ok_smooth = dq_smooth <= chi_smooth_max
+        out['C-chi'] = criterion(
+            dq,
+            threshold,
+            dq <= threshold,
+            extra_ok=ok_smooth.all(),
+            q=q[sel],
+            radii=res['radii'],
+            q_smooth=q_smooth,
+            smooth_threshold=chi_smooth_max,
+            pass_radii=ok_smooth,
+        )
     out = {'passed': all(v['passed'] for v in out.values()), 'k': stats['k'][sel], 'n_modes': stats['n_modes'][sel], **out}
     return _jsonable(out)

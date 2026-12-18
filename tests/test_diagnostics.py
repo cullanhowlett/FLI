@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from flbench.diagnostics import autocorr_time, bin_stats, check_criteria, kbins, mode_ess, split_rhat
+from flbench.diagnostics import autocorr_time, bin_stats, check_criteria, kbins, mode_ess, residual_power, split_rhat
 
 MESH, BOX, THIN = 3 * (32,), 3 * (320.0,), 4
 KF = 2 * np.pi / BOX[0]
@@ -167,3 +167,72 @@ def test_criteria_undefined_values_fail(ideal):
         out = check_criteria(bad, truth, BOX, THIN)
         assert not any(out[name]['passed'] for name in ('C-T', 'C-R', 'C-ESS'))
         assert json.loads(json.dumps(out, allow_nan=False)) == out
+
+
+@pytest.fixture(scope='module')
+def linear_fit():
+    """Data, posterior mean and exact posterior samples of a Gaussian field observed with white noise of variance 0.25."""
+    rng, w = np.random.default_rng(1), wiener(kgrid())
+    pow = np.where(kgrid() > 0, w / np.maximum(1 - w, 1e-12), 0)
+    truth = filt(rng.standard_normal(MESH), pow**0.5) / 2
+    obs = truth + rng.standard_normal(MESH) / 2
+    mean = filt(obs, w)
+    return truth, obs, mean, mean + filt(rng.standard_normal((4, 100, *MESH)), w**0.5) / 2
+
+
+def c_chi(fit, preds):
+    truth, obs, _, samples = fit
+    return check_criteria(samples, truth, BOX, THIN, obs=obs, preds=preds, noise_var=0.25)
+
+
+@pytest.mark.parametrize('mesh, box', [(MESH, BOX), ((16, 24, 32), (160.0, 210.0, 330.0)), ((15, 16, 17), (150.0, 160.0, 170.0))])
+def test_residual_power_matches_full_fft(mesh, box):
+    obs, pred = np.random.default_rng(0).standard_normal((2, *mesh))
+    out, kedges = residual_power(obs, pred.astype('float32')[None, None], 0.5, box), kbins(mesh, box)[0]
+    kvec = [2 * np.pi * np.fft.fftfreq(m, b / m) for m, b in zip(mesh, box)]
+    k = sum(ki**2 for ki in np.meshgrid(*kvec, indexing='ij')) ** 0.5
+    power = np.abs(np.fft.fftn(obs - pred.astype('float32'))) ** 2 / obs.size / 0.5
+    ibin = np.digitize(k, kedges) - 1
+    np.testing.assert_allclose(out['q'][0, 0], [power[ibin == i].mean() for i in range(len(kedges) - 1)], rtol=1e-10)
+    k_max = np.pi * min(m / b for m, b in zip(mesh, box)) / 2
+    radii = [1 / k_max, 10, 15, 20, 30, 40]
+    np.testing.assert_allclose(out['radii'], radii)
+    low = (k > 0) & (k < k_max * (1 - 1e-9))
+    ref = [np.average(power[low], weights=np.exp(-((k[low] * r) ** 2))) for r in radii]
+    np.testing.assert_allclose(out['q_smooth'][0, 0], ref, rtol=1e-10)
+
+
+def test_c_chi(linear_fit):
+    _, _, mean, samples = linear_fit
+    out = c_chi(linear_fit, samples)
+    assert out['passed'] and out['C-chi']['passed'] and all(out['C-chi']['pass_bins'] + out['C-chi']['pass_radii'])
+    np.testing.assert_allclose(out['C-chi']['threshold'], 0.5 * (2 / np.array(out['n_modes'])) ** 0.5)
+    assert json.loads(json.dumps(out, allow_nan=False)) == out
+    best_fit = c_chi(linear_fit, np.broadcast_to(mean, samples.shape))
+    assert not best_fit['passed'] and not any(best_fit['C-chi']['pass_bins'] + best_fit['C-chi']['pass_radii'])
+
+
+def test_c_chi_bins_and_smoothing(linear_fit):
+    _, obs, _, samples = linear_fit
+    ideal = c_chi(linear_fit, samples)['C-chi']
+    q, threshold = np.array(ideal['q']), np.array(ideal['threshold'])
+
+    def with_power(q_new):  # rescale the residual so that the bins below k_max have q = q_new
+        return c_chi(linear_fit, obs - rescale_bins(obs - samples, np.append((q_new / q) ** 0.5, np.ones(8))))['C-chi']
+
+    out = with_power(np.where(np.arange(7) == 3, 1 + 1.2 * threshold, 1))
+    assert not out['passed'] and out['pass_bins'] == 3 * [True] + [False] + 3 * [True]
+    out = with_power(1 + 0.9 * threshold)  # every bin within its tolerance: only the smoothed average fails
+    assert all(out['pass_bins']) and not all(out['pass_radii']) and not out['passed']
+
+
+def test_criteria_without_data_unchanged(linear_fit):
+    truth, _, _, samples = linear_fit
+    out, full = check_criteria(samples, truth, BOX, THIN), c_chi(linear_fit, samples)
+    assert 'C-chi' not in out and out == {name: v for name, v in full.items() if name != 'C-chi'}
+
+
+def test_c_chi_undefined_fails(linear_fit):
+    samples = linear_fit[3]
+    out = c_chi(linear_fit, np.where(np.arange(100)[:, None, None, None] == 50, np.nan, samples))
+    assert not out['C-chi']['passed'] and json.loads(json.dumps(out, allow_nan=False)) == out
