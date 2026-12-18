@@ -77,7 +77,8 @@ Validation split: Claude runs pytest, ruff and short scripts (including the T1 `
 ### Acceptance Criteria
 - [ ] `autocorr_time` on AR(1) chains with ρ = 0.9 (4 chains × 4000 samples, seed 0) returns τ within 15% of 19.
 - [ ] `autocorr_time` on independent Gaussian samples returns τ within 0.2 of 1.
-- [ ] `split_rhat` returns < 1.01 for 4 independent N(0,1) chains of 2000 and > 1.1 when one chain is shifted by 1.
+- [ ] `split_rhat` returns < 1.01 for 4 independent N(0,1) chains of 2000, and is within 0.02 of its expected value
+      √(1 + 1.5/7) = 1.102 when one chain is shifted by 1 (scatter 0.005 over seeds).
 - [ ] For Wiener-filter posterior draws of a Gaussian field with known per-mode W (32³, analytic), `bin_stats` gives
       r_mean within 0.03 of √W and r_sample within 0.03 of W in every bin with ≥ 50 modes.
 - [ ] `check_criteria` marks a criterion failed when any in-range bin exceeds its threshold, sets the C-T threshold of
