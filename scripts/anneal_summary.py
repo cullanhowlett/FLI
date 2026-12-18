@@ -16,8 +16,7 @@ from flbench.diagnostics import bin_stats, kbins
 
 OUT = Path(__file__).resolve().parents[1] / 'outputs/anneal_summary'
 MESH, BOX = 3 * (64,), 3 * (640.0,)
-K_MAX = np.pi * MESH[0] / BOX[0] / 2  # k_Nyq / 2, the limit of the criteria
-SMOOTH = 1 / K_MAX  # Gaussian smoothing of the maps [Mpc/h]
+SMOOTH = BOX[0] / MESH[0]  # Gaussian smoothing of the maps: one cell [Mpc/h]
 COND = {'Omega_m': 0.3111, 'sigma8': 0.8102, 'b1': 1.0, 'b2': 0.0, 'bs2': 0.0, 'bn2': 0.0}
 INK, MUTED, GRID, BLUE, ORANGE = '#0b0b0b', '#52514e', '#e1e0d9', '#257de0', '#f47230'
 
@@ -157,7 +156,7 @@ def plot(d, path):
             fig.colorbar(im, ax=panels, shrink=0.85, label=cbar_label, pad=0.01, extend='both')
         row[0].set_ylabel(r'$z$ (line of sight) [Mpc/$h$]')
     title = 'Annealed start at the T1 setup (640 Mpc/h, 64³, 1LPT, redshift space, b1 = 1).'
-    title += f' Maps: chain 1, one-cell slice, smoothed on 1/k_max = {SMOOTH:.1f} Mpc/h'
+    title += f' Maps: chain 1, one-cell slice, smoothed on one cell (Gaussian R = {SMOOTH:.0f} Mpc/h)'
     fig.suptitle(title, x=0.01, ha='left', fontsize=13)
     fig.savefig(path, dpi=110)
 
