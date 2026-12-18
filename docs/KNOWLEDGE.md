@@ -95,7 +95,10 @@ nothing here is a frozen contract.
 - Each laptop LPT run of 8192 MCLMC steps × 4 chains ~2 h (64^3); PM ~8x per gradient.
 - XLA compile time, not run time, dominates short MCLMC runs (16³, CPU, 2026-12-18): compile 0.8 s for the gradient,
   1.4 s for one step, 102 s for an 8-sample `run_inference_algorithm` scan, 512 s for the nested thinning scan; each
-  then runs in < 0.05 s. Cause undiagnosed; 64³ unmeasured. Matters for any test with a time limit (M1 Slice 4).
+  then runs in < 0.05 s. Cause: two XLA passes, `constant_folding` and `simplify-while-loops`, which repeatedly traverse or
+  rebuild the large nested loops. Disabling both compiles the thinned scan in 19 s, with the same log density. Per function:
+  `jit(f).lower(...).compile({'xla_disable_hlo_passes': 'constant_folding,simplify-while-loops'})`, as in
+  `tests/test_inference.py`. Not used in `flbench`: the effect on run time, and the compile time at 64³, are unmeasured.
 - Claude Code runs on the laptop (env `FLI`) and can run tests itself; the earlier cloud-workspace limits no longer apply.
 
 ## Open questions carried forward
