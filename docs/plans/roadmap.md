@@ -45,8 +45,11 @@ neural forward models, GPU-specific optimisation beyond running on HPC GPUs, ups
 ## Default pass criteria (apply unless a test overrides them)
 
 For posterior samples after burn-in, against the true field, in k_f-wide bins with k < k_Nyq/2:
-- **C-T**: |<T_sample(k)> − 1| ≤ 0.02 per bin (≤ 0.03 in the two lowest bins), averaged over chains and samples.
-- **C-r**: |r_sample(k) − r_mean(k)²| ≤ 0.03 per bin (Gaussian-posterior calibration), where r_mean > 0.3.
+- **C-T**: with z(k) = (<T_sample(k)> − 1) / σ_T(k), where <·> and σ_T are the mean and standard deviation of the
+  per-sample T over all chains and samples (the posterior width): |z| ≤ 3 in every bin, and |mean of z over the n_b bins|
+  · √n_b ≤ 3. A fixed tolerance fails an ideal sampler at low k, where the posterior's own offset from the truth is
+  several per cent; this rule passes an ideal sampler 94% of the time and flags a uniform 1% (2%) bias in T 92% (100%).
+- **C-r**: |r_sample(k) − r_mean(k)²| ≤ 0.015 per bin (Gaussian-posterior calibration), where r_mean > 0.3.
 - **C-R**: split-R̂ of the per-bin T statistic < 1.05 in every bin.
 - **C-ESS**: ESS ≥ 100 in every bin (median over modes of the per-mode integrated autocorrelation time, Sokal window,
   floored at the thinning).
@@ -103,6 +106,9 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
 - Window: a final-DESI-like footprint (NGC and SGC) with small-scale completeness variations.
 - HPC: NERSC.
 - T1 runs only at the roadmap configuration (640 Mpc/h, 64³), not at the paper's 320 Mpc/h.
+- 2026-12-18: C-T scaled by the posterior width (per-bin |z| ≤ 3 plus a bin-averaged |z| check) and C-r tightened to
+  0.015, from the ideal-sampler null distribution at the T1 setup (`scripts/criteria_null.py`; numbers in
+  `docs/KNOWLEDGE.md`).
 
 ## Open questions for the user
 

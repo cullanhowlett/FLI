@@ -8,8 +8,11 @@ nothing here is a frozen contract.
 ## Setup and environment
 - `pip install -e .` in Python 3.10–3.12; `brew install graphviz` for `model.render()`.
 - jax_cosmo imports `pkg_resources`: needs `pip install "setuptools<81"`.
-- blackjax internals are imported (`progress_bar.gen_scan_fn`, `mcmc.adjusted_mclmc_dynamic`): pin `blackjax==1.2.5`.
-- numpyro >= 0.19 rejects `DetruncTruncNorm` (`high=inf`); numpyro 0.18 / jax 0.6 work.
+- blackjax internals are imported (`progress_bar.gen_scan_fn`, `mcmc.adjusted_mclmc_dynamic`); they import and run with
+  blackjax 1.3 (2026-12-18).
+- Exploration notes said numpyro >= 0.19 rejects `DetruncTruncNorm` (`high=inf`). Not reproduced on 2026-12-18: env `FLI`
+  (Python 3.10, jax 0.6.2, numpyro 0.19.0, blackjax 1.3) gives a finite default-model log density and gradient at 16³,
+  and MCLMC warmup and thinned runs work. No pins needed so far.
 - Upstream notebook bug: the NUTS/HMC branch imports `flbench.flbench.samplers`.
 - PyCharm Community opens notebooks read-only: work in `.py` scripts.
 
@@ -67,10 +70,25 @@ nothing here is a frozen contract.
 - Annealed best fits at equal chi^2: PM cannot reach chi^2/cell = 1 (floor ~1.005) and inflates large scales
   (T ~1.34 in the lowest bin); longer LPT optimisation barely changes LPT's large scales.
 
+## Validation criteria: ideal-sampler null distribution (2026-12-18)
+- `scripts/criteria_null.py`: exact linear-Kaiser posterior draws at the T1 setup (640 Mpc/h, 64³, b1=1, n=1e-3, a=0.5,
+  RSD), 1000 truth + noise realizations × 100 samples, k_f bins with k < k_Nyq/2 (16 bins).
+- The posterior-mean T misses 1 by about one posterior width, because the noise realization shifts the whole posterior:
+  sd(<T> − 1) = 0.038 (lowest bin, 18 modes), 0.019, 0.017, 0.013, ... 0.007 at k ≈ 0.14 h/Mpc. ESS ≥ 100 makes the
+  sampling error negligible next to this.
+- Fixed tolerances fail an ideal sampler: 0.02/0.03 (two lowest bins) passes 24% of realizations; 0.02 everywhere 15%.
+- z = (<T> − 1)/σ_T is N(0, 1) in every bin (sd 1.00–1.06). |z| ≤ 3 per bin: ideal pass 95%; flags a uniform T bias of
+  1% / 2% / 5% with probability 0.44 / 0.99 / 1.00. Adding |mean z over bins| · √n_bins ≤ 3 (sd 1.04): ideal pass 94%,
+  flags 1% / 2% with 0.92 / 1.00.
+- r_sample − r_mean² scatters by 0.002–0.005 per bin: |dr| ≤ 0.015 passes 99% (failures only in the lowest bin).
+- Caveat: linear Gaussian posterior; the 1LPT posterior of T1 is mildly non-Gaussian.
+
 ## Practical lessons
 - Each laptop LPT run of 8192 MCLMC steps × 4 chains ~2 h (64^3); PM ~8x per gradient.
-- Cloud workspace OOMs compiling full MCLMC loops; plain jitted steps work for checks.
-- The device shell has no JAX environment and cannot push to GitHub; Cullan pushes.
+- XLA compile time, not run time, dominates short MCLMC runs (16³, CPU, 2026-12-18): compile 0.8 s for the gradient,
+  1.4 s for one step, 102 s for an 8-sample `run_inference_algorithm` scan, 512 s for the nested thinning scan; each
+  then runs in < 0.05 s. Cause undiagnosed; 64³ unmeasured. Matters for any test with a time limit (M1 Slice 4).
+- Claude Code runs on the laptop (env `FLI`) and can run tests itself; the earlier cloud-workspace limits no longer apply.
 
 ## Open questions carried forward
 - Does a likelihood restricted to large scales remove the low-k drift?

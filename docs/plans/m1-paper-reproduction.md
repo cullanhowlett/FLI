@@ -10,8 +10,8 @@ Starting state: `main` = upstream `c0dd8cf` plus this plan, `CLAUDE.md` and `doc
 Implementation profile: frontier implementer, slices individually (Slices 1 and 3 are approval-gated). Optional
 Batch A: Slices 4–5 (sampling driver and paper script) once Slice 3 is committed.
 
-Validation split: Claude runs unit tests on a copy in the cloud workspace (JAX CPU); Cullan runs pytest and the T1 script
-on his laptop (`conda activate FLI`) and returns the named output files.
+Validation split: Claude runs pytest, ruff and short scripts (including the T1 `--smoke` run) locally in the conda env
+`FLI` (CPU JAX); Cullan runs the full T1 script on the same laptop, and Claude reads the named output files.
 
 ## Slice 1: Test and lint infrastructure
 
@@ -51,8 +51,8 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 
 ### Validation Plan
 - Tests to add/update: `tests/test_smoke.py`.
-- Commands to run (and who runs them, where): Claude: `pytest -q` and `ruff check tests/` on a cloud copy; Cullan:
-  `pip install -e ".[dev]" && pytest -q` on the laptop, returning the terminal output.
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: `pip install -e ".[dev]"`, `pytest -q` and
+  `ruff check tests/`.
 - Expected results and tolerances: 1 passed; ruff clean.
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: `git diff pyproject.toml` shows only the `[project.optional-dependencies]` dev entry and the ruff/pytest
@@ -80,8 +80,9 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 - [ ] `split_rhat` returns < 1.01 for 4 independent N(0,1) chains of 2000 and > 1.1 when one chain is shifted by 1.
 - [ ] For Wiener-filter posterior draws of a Gaussian field with known per-mode W (32³, analytic), `bin_stats` gives
       r_mean within 0.03 of √W and r_sample within 0.03 of W in every bin with ≥ 50 modes.
-- [ ] `check_criteria` marks a criterion failed when any in-range bin exceeds its threshold, uses the 0.03 T tolerance
-      for the two lowest bins only, and ignores bins with k ≥ k_Nyq/2.
+- [ ] `check_criteria` marks a criterion failed when any in-range bin exceeds its threshold, sets the C-T threshold of
+      each bin to 3 σ_T (standard deviation of the per-sample T over chains and samples), fails C-T when
+      |mean of z| · √n_b > 3 with z = (<T> − 1)/σ_T over the n_b in-range bins, and ignores bins with k ≥ k_Nyq/2.
 - [ ] `check_criteria` output round-trips through `json.dumps` without custom encoders.
 - Inputs: real fields of shape (chains, samples, *mesh) or (*mesh), float32 or float64; periodic cubic or rectangular
   boxes.
@@ -106,8 +107,7 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 
 ### Validation Plan
 - Tests to add/update: `tests/test_diagnostics.py` covering every criterion above.
-- Commands to run (and who runs them, where): Claude: `pytest -q tests/test_diagnostics.py` on a cloud copy; Cullan:
-  same on the laptop.
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: `pytest -q tests/test_diagnostics.py`.
 - Expected results and tolerances: as in the acceptance criteria; whole file < 60 s.
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: none.
@@ -128,9 +128,12 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 
 ### Acceptance Criteria
 - [ ] `smoothed_logpdf(x, 0.)[0]` equals `logpdf(x)` to relative 1e-10 (16³, 1LPT, prior draw, float64).
-- [ ] The returned χ²/cell at the true field of a self-specified 16³ dataset is within 0.1 of 1.
+- [ ] At the true field of a self-specified 16³ dataset, the returned χ²/cell equals
+      Σ(obs − gxy_mesh)² · gxy_count / N_cells computed directly (relative 1e-10), and |χ²/cell − 1| ≤ 3√(2/N_cells)
+      = 0.066.
 - [ ] On a self-specified 32³ dataset (320 Mpc/h, 1LPT, a=0.5, n=1e-3 so 1 tracer per cell, seed 0), `anneal_init`
-      from a Kaiser draw stops with χ²/cell within 0.01 below chi2_stop = 1.
+      from a Kaiser draw stops before its final step (the stop triggered, not the step budget) with χ²/cell in
+      [0.99, 1] (chi2_stop = 1).
 - [ ] With `chi2_stop=0` it runs all n_anneal + n_ramp + n_final steps and its returned history has that length.
 - [ ] `anneal_init` returns positions with the same pytree structure, shapes and dtypes as `init`.
 - [ ] Model behaviour is unchanged: `logpdf`, `predict` and `reparam` give identical values before and after the slice
@@ -159,8 +162,7 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 
 ### Validation Plan
 - Tests to add/update: `tests/test_anneal.py`.
-- Commands to run (and who runs them, where): Claude: `pytest -q tests/test_anneal.py` on a cloud copy; Cullan: same on
-  the laptop, returning the output.
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: `pytest -q tests/test_anneal.py`.
 - Expected results and tolerances: as in the acceptance criteria; file < 5 min on CPU.
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: `git diff flbench/model.py` adds only the new method and imports.
@@ -207,8 +209,7 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 
 ### Validation Plan
 - Tests to add/update: `tests/test_inference.py`.
-- Commands to run (and who runs them, where): Cullan: `pytest -q tests/test_inference.py` on the laptop (the cloud
-  workspace may run out of memory compiling MCLMC loops; Claude tries a cloud copy first).
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: `pytest -q tests/test_inference.py`.
 - Expected results and tolerances: as in the acceptance criteria; file < 5 min on CPU.
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: none.
@@ -254,8 +255,9 @@ on his laptop (`conda activate FLI`) and returns the named output files.
 
 ### Validation Plan
 - Tests to add/update: none.
-- Commands to run (and who runs them, where): Cullan, laptop: `python scripts/paper_test.py --smoke`, then
-  `python scripts/paper_test.py` (~1–2 h); return `outputs/paper_test/metrics.json` and the three figures.
+- Commands to run (and who runs them, where): Claude, locally in `FLI`: `python scripts/paper_test.py --smoke`; then
+  Cullan, laptop: `python scripts/paper_test.py` (~1–2 h). Claude reads `outputs/paper_test/metrics.json` and the three
+  figures.
 - Expected results and tolerances: all four criteria pass. If one fails, the slice is not accepted: report which bins
   fail and by how much; do not loosen thresholds (a threshold change is a roadmap amendment for Cullan).
 - Lint (differential, via the `lint` skill or ruff): required.
