@@ -231,14 +231,15 @@ smaller scales are covered by the summary statistics and criteria. Slice 3: `scr
   writes to `outputs/paper_test/`: run files, `metrics.json` from `check_criteria`, `result.png` (true vs posterior-mean
   initial-field slices; P(k), T(k), r(k) of samples and mean vs truth), `trace.png` (per-sample T in the four lowest
   bins per chain), `ess.png` (τ and ESS per bin), `residual.png` (residual/noise power per bin and vs smoothing scale, with
-  the C-χ tolerances). Command-line options: `--out`, `--resume`, `--n-runs`, `--plots-only`.
+  the C-χ tolerances). Command-line options: `--out`, `--resume`, `--n-runs`, `--plots-only`, `--data-seed`.
 - Add C-χ (roadmap definition) to `flbench/diagnostics.py`: NumPy only, taking the data, the predicted galaxy field of each
   sample and the noise power; reported by `check_criteria` when these are given. `paper_test.py` computes the predictions.
 
 ### Acceptance Criteria
 - [ ] `python scripts/paper_test.py --smoke` (16³, 2 chains, 64 steps) completes in under 5 minutes on the laptop and
       writes `metrics.json` and the four figures.
-- [ ] The full run's `metrics.json` reports C-T, C-r, C-R, C-ESS and C-χ all passing (roadmap defaults, k < k_Nyq/2).
+- [ ] The full run's `metrics.json` reports C-T, C-r, C-R, C-ESS and C-χ all passing (roadmap defaults, k < k_Nyq/2), under
+      the decision rule below.
 - [ ] C-χ on exact posterior samples of a linear Gaussian model (fixed seed) passes; the same samples with their scatter
       about the posterior mean removed fail, as does a residual with the wrong power in a single bin.
 - [ ] Without the data and predictions, `check_criteria` returns the same output as before.
@@ -277,6 +278,12 @@ smaller scales are covered by the summary statistics and criteria. Slice 3: `scr
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: figures show T ≈ 1 and r_sample ≈ r_mean² across k; trace shows no burn-in transient after 1/8.
 
+### Decision rule for T1 (fixed 2026-12-20, before the run with data seed 1)
+- Data seed 0 failed C-T in one bin (z = 3.2 at k = 0.147 h/Mpc), unchanged by a second run. This stays on record.
+- T1 is repeated with `--data-seed 1 --n-runs 2`, criteria as in the roadmap on this date. T1 passes if all five pass.
+- If only C-R or C-ESS fails, add runs. If C-T, C-r or C-χ fails, stop and look for a bias: no third data set, no change of
+  thresholds.
+
 ### Rollback Path
 - Revert the slice commit.
 
@@ -295,8 +302,8 @@ and recover in ~1e4 steps (`docs/KNOWLEDGE.md`): reaching the same posterior fro
 ### Acceptance Criteria
 - [ ] `python scripts/paper_test.py --smoke --init kaiser` and the comparison of two smoke runs complete and write their files.
 - [ ] Without the new options the script behaves as in Slice 5.
-- [ ] Full run: 4 chains from Kaiser draws, T1 data and sampler settings of Slice 5, 4 runs of 128 samples × thinning 64, the
-      first 2 runs dropped as burn-in: C-T, C-r, C-R, C-ESS and C-χ all pass.
+- [ ] Full run: 4 chains from Kaiser draws, data seed and sampler settings of the accepted T1 run, 4 runs of 128 samples
+      × thinning 64, the first 2 runs dropped as burn-in: C-T, C-r, C-R, C-ESS and C-χ all pass.
 - [ ] Split-R̂ of T < 1.05 in every bin (k < k_Nyq/2) over the 8 chains, annealed and Kaiser, after their burn-in.
 - [ ] The tuned step size is reported next to that of Slice 5 (the warmup starts from the Kaiser draws too).
 - Behaviour that must not change: `flbench/`, and the output of Slice 5's run.

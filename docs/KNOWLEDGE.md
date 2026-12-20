@@ -85,11 +85,26 @@ nothing here is a frozen contract.
   power / noise power has mean 1.00 in every bin for exact samples; over data sets it scatters by 0.036 (lowest bin), 0.018,
   0.017, ... 0.005 at k ≈ 0.14 h/Mpc, and by 0.002 (R = 6.4 Mpc/h) to 0.010 (40 Mpc/h) when smoothed. A fixed ±0.05 per bin
   fails an ideal sampler 19% of the time (80 realizations).
-- C-χ as adopted (0.5·√(2/n_modes) per bin, 0.03 smoothed) fails: ideal 1%; posterior width −2% 100%; best fit without
-  scatter 100%; T bias −2% 18%, −5% 100%.
+- The linear scatter of q does not carry over to 1LPT. From 22 data sets (32³, 10 Mpc/h cells, otherwise T1; 2 chains × 5120
+  steps after 1024 of burn-in): mean of q consistent with 1 in every bin, scatter 0.39–0.59 · √(2/n_modes) with no trend in
+  k, and 0.43–0.58 · √(2/n_eff) when smoothed, against ~0.13 in the linear model. The true field is a typical sample (rms z of
+  its q among the samples 0.7–1.4 per bin). The first C-χ limits, 0.5·√(2/n_modes) and 0.03, failed 21 of the 22; those now
+  adopted, 1.5·√(2/n_modes) and 1.5·√(2/n_eff), fail 1 of 22.
+- Likely reason: at T1 the prediction from the posterior-mean field leaves q = 0.43 (R = 6.4 Mpc/h) and the sample scatter adds
+  0.57; in the linear model the first part is only ~0.1, so less of each data set's own noise stays in q.
+- Response of C-χ to errors put into the T1 samples, as shift of q / limit (largest smoothed one): posterior width −2% 1.3,
+  −5% 3.3, no scatter 34; amplitude −2% 0.2, −5% 1.6.
 - χ²/cell = 1 does not imply a fit at the noise level on each scale: the annealed start at T1 has residual/noise power 0.35
   for k < k_Nyq/2, 0.76 up to k_Nyq and ≥ 1.26 beyond.
-- Caveat: linear Gaussian posterior; the 1LPT posterior of T1 is mildly non-Gaussian.
+- Caveat: the C-T and C-r numbers are for a linear Gaussian posterior; the 1LPT posterior of T1 is mildly non-Gaussian.
+
+## T1 results (data seed 0, 2026-12-18 to 20, commit `c6c833f`)
+- 4 annealed chains, 2 runs of 8192 steps (65 min each on a quiet laptop), 1/8 burn-in. C-r (0.003), C-R (1.008), C-ESS (138 in
+  the lowest bin) and C-χ (new limits) pass; C-T fails in one bin of 15: T = 1.022, z = 3.2 at k = 0.147 h/Mpc, the same in
+  both runs and all chains, so not sampling noise. All other bins are within 2σ. After one run, C-R (1.073) and C-ESS (92)
+  still failed in the lowest bin: T1 needs two runs.
+- The 22 data sets above show no T bias near that scale (mean z 0.17 ± 0.12 at k = 0.12–0.16 h/Mpc), but at 32³.
+- 64³ needs 64-bit: float32 rounding alone gives an energy error of 2e-6 per dimension, above the 1e-6 target.
 
 ## Practical lessons
 - Each laptop LPT run of 8192 MCLMC steps × 4 chains ~2 h (64^3); PM ~8x per gradient.

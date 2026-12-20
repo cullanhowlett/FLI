@@ -200,13 +200,17 @@ def test_residual_power_matches_full_fft(mesh, box):
     low = (k > 0) & (k < k_max * (1 - 1e-9))
     ref = [np.average(power[low], weights=np.exp(-((k[low] * r) ** 2))) for r in radii]
     np.testing.assert_allclose(out['q_smooth'][0, 0], ref, rtol=1e-10)
+    kernels = [np.exp(-((k[low] * r) ** 2)) for r in radii]
+    np.testing.assert_allclose(out['n_eff'], [w.sum() ** 2 / (w**2).sum() for w in kernels], rtol=1e-10)
 
 
 def test_c_chi(linear_fit):
-    _, _, mean, samples = linear_fit
+    _, obs, mean, samples = linear_fit
     out = c_chi(linear_fit, samples)
     assert out['passed'] and out['C-chi']['passed'] and all(out['C-chi']['pass_bins'] + out['C-chi']['pass_radii'])
-    np.testing.assert_allclose(out['C-chi']['threshold'], 0.5 * (2 / np.array(out['n_modes'])) ** 0.5)
+    np.testing.assert_allclose(out['C-chi']['threshold'], 1.5 * (2 / np.array(out['n_modes'])) ** 0.5)
+    n_eff = residual_power(obs, samples[:1, :1], 0.25, BOX)['n_eff']
+    np.testing.assert_allclose(out['C-chi']['smooth_threshold'], 1.5 * (2 / n_eff) ** 0.5)
     assert json.loads(json.dumps(out, allow_nan=False)) == out
     best_fit = c_chi(linear_fit, np.broadcast_to(mean, samples.shape))
     assert not best_fit['passed'] and not any(best_fit['C-chi']['pass_bins'] + best_fit['C-chi']['pass_radii'])

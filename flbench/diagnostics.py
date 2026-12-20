@@ -76,7 +76,8 @@ def residual_power(obs, preds, noise_var, box_shape, radii=(10.0, 15.0, 20.0, 30
     """
     Power of obs - preds over the power of the white noise in obs (variance noise_var per cell), as a dict: q of each
     prediction, (*batch, bins); q_smooth, (*batch, radii), the mean of q over the modes with k < k_max = k_Nyq / 2 weighted
-    by exp(-k^2 R^2), i.e. q after Gaussian smoothing, for R = 1 / k_max and the radii above it; k, n_modes as in bin_stats.
+    by exp(-k^2 R^2), i.e. q after Gaussian smoothing, for R = 1 / k_max and the radii above it; n_eff, the effective number
+    of modes (sum w)^2 / sum w^2 of these averages; k, n_modes as in bin_stats.
     Averaged over exact posterior samples, all expected values are 1.
     """
     obs = np.asarray(obs, dtype=float)
@@ -97,6 +98,7 @@ def residual_power(obs, preds, noise_var, box_shape, radii=(10.0, 15.0, 20.0, 30
         'q': np.reshape(q, (*batch, n_bins)),
         'radii': radii,
         'q_smooth': np.reshape(q_smooth, (*batch, len(radii))),
+        'n_eff': kernels.sum(1) ** 2 / (kernels**2 / wts[low]).sum(1),
     }
 
 
@@ -174,8 +176,7 @@ def check_criteria(
     obs=None,
     preds=None,
     noise_var=None,
-    chi_max=0.5,
-    chi_smooth_max=0.03,
+    chi_max=1.5,
 ):
     """
     Evaluate the field criteria C-T, C-r, C-R, C-ESS on post-burn-in samples, in the bins centered at k < k_Nyq / 2.
@@ -183,7 +184,8 @@ def check_criteria(
     Return a JSON-serialisable dict with, per criterion, the value, threshold and pass of each bin (lists over k, None
     where not finite or not tested) and the overall pass. Undefined values and criteria with no tested bin fail.
 
-    C-chi is added when the data obs, the predictions preds of the samples and the noise variance per cell are given.
+    C-chi is added when the data obs, the predictions preds of the samples and the noise variance per cell are given. Its
+    thresholds are chi_max (2 / n_modes)^.5 per bin and chi_max (2 / n_eff)^.5 per smoothing radius.
     """
     stats = bin_stats(samples, truth, box_shape)
     tau, ess = mode_ess(samples, box_shape, thinning, n_modes=n_modes, seed=seed)
@@ -223,8 +225,8 @@ def check_criteria(
     if preds is not None:
         res = residual_power(obs, preds, noise_var, box_shape)
         q, q_smooth = (res[name].reshape(-1, res[name].shape[-1]).mean(0) for name in ('q', 'q_smooth'))
-        dq, threshold, dq_smooth = np.abs(q[sel] - 1), chi_max * (2 / res['n_modes'][sel]) ** 0.5, np.abs(q_smooth - 1)
-        ok_smooth = dq_smooth <= chi_smooth_max
+        threshold, smooth_threshold = (chi_max * (2 / n) ** 0.5 for n in (res['n_modes'][sel], res['n_eff']))
+        dq, ok_smooth = np.abs(q[sel] - 1), np.abs(q_smooth - 1) <= smooth_threshold
         out['C-chi'] = criterion(
             dq,
             threshold,
@@ -233,7 +235,7 @@ def check_criteria(
             q=q[sel],
             radii=res['radii'],
             q_smooth=q_smooth,
-            smooth_threshold=chi_smooth_max,
+            smooth_threshold=smooth_threshold,
             pass_radii=ok_smooth,
         )
     out = {'passed': all(v['passed'] for v in out.values()), 'k': stats['k'][sel], 'n_modes': stats['n_modes'][sel], **out}

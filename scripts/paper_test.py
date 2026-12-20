@@ -3,7 +3,7 @@
 Annealed start from Kaiser draws, MCLMC sampling, then the field criteria. Writes to the output directory the runs (see
 flbench.inference), truth.npz, config.json, metrics.json, and result.png, trace.png, ess.png, residual.png.
 
-Usage: python scripts/paper_test.py [--smoke] [--resume] [--n-runs N] [--plots-only] [--out DIR]
+Usage: python scripts/paper_test.py [--smoke] [--resume] [--n-runs N] [--plots-only] [--data-seed S] [--out DIR]
 """
 
 import argparse
@@ -38,7 +38,7 @@ COND = {'Omega_m': 0.3111, 'sigma8': 0.8102, 'b1': 1.0, 'b2': 0.0, 'bs2': 0.0, '
 SETUP = {'a_obs': 0.5, 'lpt_order': 1, 'gxy_density': 1e-3}  # RSD along z is the default
 FULL = {'mesh': 64, 'box': 640.0, 'n_chains': 4, 'n_warmup': 256, 'n_samples': 128, 'thinning': 64, 'chunk': 16}
 SMOKE = {'mesh': 16, 'box': 160.0, 'n_chains': 2, 'n_warmup': 16, 'n_samples': 32, 'thinning': 2, 'chunk': 16}
-DATA_SEED, INIT_SEED, BURN = 0, 1, 1 / 8
+INIT_SEED, BURN = 1, 1 / 8
 INK, MUTED, GRID = '#0b0b0b', '#52514e', '#e1e0d9'
 COLORS = ['#257de0', '#f47230', '#1a9e77', '#8a5fd0']
 
@@ -59,17 +59,17 @@ def git_state():
     return {'git_commit': git('rev-parse', 'HEAD'), 'git_modified': git('status', '--porcelain').splitlines()}
 
 
-def sample(out, conf, n_runs, resume):
+def sample(out, conf, n_runs, resume, data_seed):
     """Generate the data, anneal, sample, and record the settings in config.json."""
     path, t0 = out / 'config.json', time.perf_counter()
     if resume:
         saved = json.loads(path.read_text())
-        if saved['config'] != conf:
-            raise ValueError(f'{out} was made with {saved["config"]}')
+        if (saved['config'], saved['data_seed']) != (conf, data_seed):
+            raise ValueError(f'{out} was made with data seed {saved["data_seed"]} and {saved["config"]}')
     elif list(out.glob('run_*.npz')):
         raise FileExistsError(f'{out} already holds runs: use --resume, --plots-only or another --out')
     model = build_model(conf)
-    data = model.predict(DATA_SEED, samples=COND, hide_base=False, hide_det=False, hide_samp=False, frombase=True)
+    data = model.predict(data_seed, samples=COND, hide_base=False, hide_det=False, hide_samp=False, frombase=True)
     draws = jax.vmap(lambda key: model.kaiser_post(key, data['obs'] - 1))(jr.split(jr.key(INIT_SEED), conf['n_chains']))
     init = {'init_mesh_': draws['init_mesh_']}
     if not resume:
@@ -77,7 +77,7 @@ def sample(out, conf, n_runs, resume):
         np.savez(out / 'truth.npz', true=real(data['init_mesh'], conf), obs=np.asarray(data['obs']))
         init, hist = anneal_init(model, data['obs'], COND, init, return_hist=True)
         stops = [int((h <= 1).argmax()) if (h <= 1).any() else None for h in hist]
-        saved = {'config': conf, 'setup': SETUP, 'cond': COND, 'data_seed': DATA_SEED, 'init_seed': INIT_SEED}
+        saved = {'config': conf, 'setup': SETUP, 'cond': COND, 'data_seed': data_seed, 'init_seed': INIT_SEED}
         saved |= {'anneal_stop_step': stops, 'anneal_chi2': hist[:, -1].tolist(), 'sessions': []}
     session = git_state() | {'runs_on_disk': None, 'run_time_s': None}  # filled in on completion
     saved['sessions'].append(session)
@@ -212,7 +212,8 @@ def plot_residual(d, conf, path):
         ax.set(title=title, xlabel=xlabel)
     tol = np.array(crit['threshold'])
     axes[0].fill_between(d['metrics']['k'], 1 - tol, 1 + tol, color=GRID, zorder=0, label='tolerance')
-    axes[1].axhspan(1 - crit['smooth_threshold'], 1 + crit['smooth_threshold'], color=GRID, zorder=0)
+    tol = np.array(crit['smooth_threshold'])
+    axes[1].fill_between(res['radii'], 1 - tol, 1 + tol, color=GRID, zorder=0)
     axes[0].legend(frameon=False, fontsize=9)
     fig.savefig(path, dpi=110)
     plt.close(fig)
@@ -220,20 +221,22 @@ def plot_residual(d, conf, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--out', type=Path, help='output directory (default outputs/paper_test, with _smoke for --smoke)')
+    parser.add_argument('--out', type=Path, help='output directory (default outputs/paper_test[_smoke][_seedS])')
     parser.add_argument('--smoke', action='store_true', help='16^3, 2 chains, 64 steps: checks the pipeline, not the criteria')
     parser.add_argument('--resume', action='store_true', help='continue from the saved state and append runs')
     parser.add_argument('--n-runs', type=int, default=1, help='runs of 128 samples per chain to add')
+    parser.add_argument('--data-seed', type=int, default=0, help='seed of the true field and noise')
     parser.add_argument('--plots-only', action='store_true', help='metrics.json and figures from the saved runs')
     args = parser.parse_args()
     if args.n_runs < 1:
         parser.error('--n-runs must be at least 1')
     conf = SMOKE if args.smoke else FULL
-    out = args.out or ROOT / 'outputs' / ('paper_test_smoke' if args.smoke else 'paper_test')
+    name = 'paper_test' + args.smoke * '_smoke' + (f'_seed{args.data_seed}' if args.data_seed else '')
+    out = args.out or ROOT / 'outputs' / name
     if args.plots_only:
         conf = json.loads((out / 'config.json').read_text())['config']
     else:
-        sample(out, conf, args.n_runs, args.resume)
+        sample(out, conf, args.n_runs, args.resume, args.data_seed)
     d = evaluate(out, conf)
     plt.rcParams.update({'axes.spines.top': False, 'axes.spines.right': False, 'axes.titlelocation': 'left'})
     plt.rcParams.update({'axes.edgecolor': MUTED, 'xtick.color': MUTED, 'ytick.color': MUTED})
