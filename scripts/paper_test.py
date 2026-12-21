@@ -1,9 +1,12 @@
 """T1: recover a known initial field from self-specified data (docs/plans/roadmap.md), with cosmology and biases fixed.
 
-Annealed start from Kaiser draws, MCLMC sampling, then the field criteria. Writes to the output directory the runs (see
-flbench.inference), truth.npz, config.json, metrics.json, and result.png, trace.png, ess.png, residual.png.
+Annealed start from Kaiser draws (or, with --init kaiser, the Kaiser draws themselves), MCLMC sampling, then the field
+criteria. Writes to the output directory the runs (see flbench.inference), truth.npz, config.json, metrics.json, and
+result.png, trace.png, ess.png, residual.png. --compare DIR DIR writes comparison.json and comparison.png for two runs on the
+same data (to --out, or the second directory): split-Rhat of T over the chains of both.
 
-Usage: python scripts/paper_test.py [--smoke] [--resume] [--n-runs N] [--plots-only] [--data-seed S] [--out DIR]
+Usage: python scripts/paper_test.py [--smoke] [--resume] [--n-runs N] [--plots-only] [--data-seed S] [--init {anneal,kaiser}]
+                                    [--burn-runs N] [--out DIR] [--compare DIR DIR]
 """
 
 import argparse
@@ -27,7 +30,7 @@ from jax import random as jr
 from matplotlib.colors import LinearSegmentedColormap
 
 from flbench.anneal import anneal_init
-from flbench.diagnostics import bin_stats, check_criteria, mode_ess, residual_power
+from flbench.diagnostics import bin_stats, check_criteria, mode_ess, residual_power, split_rhat
 from flbench.inference import load_samples, sample_field
 from flbench.model import FieldLevelModel, default_config
 
@@ -59,13 +62,14 @@ def git_state():
     return {'git_commit': git('rev-parse', 'HEAD'), 'git_modified': git('status', '--porcelain').splitlines()}
 
 
-def sample(out, conf, n_runs, resume, data_seed):
-    """Generate the data, anneal, sample, and record the settings in config.json."""
+def sample(out, conf, n_runs, resume, data_seed, init_kind):
+    """Generate the data, anneal (unless init_kind is 'kaiser'), sample, and record the settings in config.json."""
     path, t0 = out / 'config.json', time.perf_counter()
     if resume:
         saved = json.loads(path.read_text())
-        if (saved['config'], saved['data_seed']) != (conf, data_seed):
-            raise ValueError(f'{out} was made with data seed {saved["data_seed"]} and {saved["config"]}')
+        made = saved['config'], saved['data_seed'], saved.get('init', 'anneal')
+        if made != (conf, data_seed, init_kind):
+            raise ValueError(f'{out} was made with config, data seed and start {made}')
     elif list(out.glob('run_*.npz')):
         raise FileExistsError(f'{out} already holds runs: use --resume, --plots-only or another --out')
     model = build_model(conf)
@@ -75,10 +79,12 @@ def sample(out, conf, n_runs, resume, data_seed):
     if not resume:
         out.mkdir(parents=True, exist_ok=True)
         np.savez(out / 'truth.npz', true=real(data['init_mesh'], conf), obs=np.asarray(data['obs']))
-        init, hist = anneal_init(model, data['obs'], COND, init, return_hist=True)
-        stops = [int((h <= 1).argmax()) if (h <= 1).any() else None for h in hist]
-        saved = {'config': conf, 'setup': SETUP, 'cond': COND, 'data_seed': data_seed, 'init_seed': INIT_SEED}
-        saved |= {'anneal_stop_step': stops, 'anneal_chi2': hist[:, -1].tolist(), 'sessions': []}
+        saved = {'config': conf, 'setup': SETUP, 'cond': COND, 'data_seed': data_seed, 'init_seed': INIT_SEED, 'init': init_kind}
+        saved |= {'anneal_stop_step': None, 'anneal_chi2': None, 'sessions': []}
+        if init_kind == 'anneal':
+            init, hist = anneal_init(model, data['obs'], COND, init, return_hist=True)
+            stops = [int((h <= 1).argmax()) if (h <= 1).any() else None for h in hist]
+            saved |= {'anneal_stop_step': stops, 'anneal_chi2': hist[:, -1].tolist()}
     session = git_state() | {'runs_on_disk': None, 'run_time_s': None}  # filled in on completion
     saved['sessions'].append(session)
     path.write_text(json.dumps(saved, indent=1))
@@ -88,8 +94,12 @@ def sample(out, conf, n_runs, resume, data_seed):
     path.write_text(json.dumps(saved, indent=1))
 
 
-def evaluate(out, conf):
-    """Criteria on the saved runs, and what the figures need."""
+def n_burn_of(n_samples, conf, burn_runs):
+    return round(n_samples * BURN) if burn_runs is None else burn_runs * conf['n_samples']
+
+
+def evaluate(out, conf, burn_runs=None):
+    """Criteria on the saved runs after burn-in (1/8 of the samples, or burn_runs whole runs), and what the figures need."""
     model, samples = build_model(conf), load_samples(out)
     with np.load(out / 'truth.npz') as f:
         true, obs = f['true'], f['obs']
@@ -98,14 +108,20 @@ def evaluate(out, conf):
     def predict(field):
         return model.predict(0, samples=COND | {'init_mesh': jnp.fft.rfftn(field)}, hide_det=False, frombase=True)['gxy_mesh']
 
-    n_burn, box, noise_var = round(samples.shape[1] * BURN), 3 * (conf['box'],), 1 / float(model.gxy_count)
+    n_burn, box, noise_var = n_burn_of(samples.shape[1], conf, burn_runs), 3 * (conf['box'],), 1 / float(model.gxy_count)
+    if n_burn >= samples.shape[1]:
+        raise ValueError(f'burn-in of {n_burn} samples leaves none of {samples.shape[1]}')
     kept = samples[:, n_burn:]
     preds = np.stack([[np.asarray(predict(f.astype(float)), 'float32') for f in chain] for chain in kept])
     metrics = check_criteria(kept, true, box, conf['thinning'], obs=obs, preds=preds, noise_var=noise_var)
     with np.load(out / 'warmup.npz') as f:
         tuned = {'step_size': f['step_size'].tolist(), 'L': float(f['L'])}
     saved = json.loads((out / 'config.json').read_text())
-    info = {'n_burn': n_burn, 'n_samples_kept': kept.shape[1], 'warmup': tuned}
+    info = ({} if burn_runs is None else {'burn_runs': burn_runs}) | {
+        'n_burn': n_burn,
+        'n_samples_kept': kept.shape[1],
+        'warmup': tuned,
+    }
     metrics = {'criteria': metrics, **info, **saved, 'run_time_s': sum(s['run_time_s'] or 0 for s in saved['sessions'])}
     (out / 'metrics.json').write_text(json.dumps(metrics, indent=1, allow_nan=False))
     tau, ess = mode_ess(kept, box, conf['thinning'])
@@ -120,6 +136,11 @@ def evaluate(out, conf):
         'tau': tau,
         'ess': ess,
     }
+
+
+def set_style():
+    plt.rcParams.update({'axes.spines.top': False, 'axes.spines.right': False, 'axes.titlelocation': 'left'})
+    plt.rcParams.update({'axes.edgecolor': MUTED, 'xtick.color': MUTED, 'ytick.color': MUTED})
 
 
 def new_figure(title, *shape, **kwargs):
@@ -219,27 +240,110 @@ def plot_residual(d, conf, path):
     plt.close(fig)
 
 
+def compare(dirs, out):
+    """Split-Rhat of the per-bin T over the chains of two runs on the same data, each after its own burn-in."""
+    runs = []
+    for path in dirs:
+        metrics = json.loads((path / 'metrics.json').read_text())
+        conf, n_burn = metrics['config'], metrics['n_burn']
+        with np.load(path / 'truth.npz') as f:
+            true = f['true']
+        stats = bin_stats(load_samples(path), true, 3 * (conf['box'],))
+        runs.append({'metrics': metrics, 'conf': conf, 'n_burn': n_burn, 'true': true, 'trace': stats['T'], 'r': stats['r']})
+    first, second = runs
+    if first['conf'] != second['conf'] or not np.array_equal(first['true'], second['true']):
+        raise ValueError('the two runs differ in configuration or data')
+    n = min(r['trace'].shape[1] - r['n_burn'] for r in runs)  # the last n samples of each chain
+    k, sel = np.array(first['metrics']['criteria']['k']), slice(0, len(first['metrics']['criteria']['k']))
+    rhat = split_rhat(np.concatenate([r['trace'][:, -n:, sel] for r in runs]))
+    result = {
+        'dirs': [str(d) for d in dirs],
+        'init': [r['metrics'].get('init', 'anneal') for r in runs],
+        'n_per_chain': n,
+        'k': k.tolist(),
+        'rhat': rhat.tolist(),
+        'threshold': 1.05,
+        'pass_bins': (rhat < 1.05).tolist(),
+        'passed': bool((rhat < 1.05).all()),
+        'step_size': [r['metrics']['warmup']['step_size'] for r in runs],
+        'L': [r['metrics']['warmup']['L'] for r in runs],
+        'criteria_passed': [r['metrics']['criteria']['passed'] for r in runs],
+    }
+    (out / 'comparison.json').write_text(json.dumps(result, indent=1, allow_nan=False))
+
+    conf = first['conf']
+    fig, axes = new_figure(
+        'Two starts on the same data: T of each sample (dotted: end of burn-in), and split-Rhat over all chains',
+        2,
+        4,
+        figsize=(19, 8.5),
+    )
+    for r, color in zip(runs, COLORS):
+        label = r['metrics'].get('init', 'anneal')
+        steps = np.arange(1, r['trace'].shape[1] + 1) * conf['thinning']
+        for i, ax in enumerate(axes[0]):
+            if i < len(k):
+                for j, chain in enumerate(r['trace']):
+                    ax.plot(steps, chain[:, i], color=color, lw=1.2, alpha=0.8, label=f'{label} start' if j == 0 else None)
+                ax.axvline((r['n_burn'] + 0.5) * conf['thinning'], color=color, lw=1, ls=':')
+        for ax, name in zip(axes[1], ('trace', 'r')):
+            ax.plot(k, r[name][:, -n:, sel].reshape(-1, len(k)).mean(0), 'o-', color=color, lw=2, ms=4, label=f'{label} start')
+    for i, ax in enumerate(axes[0]):
+        if i < len(k):
+            ax.axhline(1, color=INK, lw=1.2, ls='--')
+            ax.set(title=f'k = {k[i]:.3f} h/Mpc', xlabel='sampler step after warmup')
+        else:
+            ax.axis('off')
+    axes[0, 0].set_ylabel('T')
+    axes[0, 0].legend(frameon=False, fontsize=9)
+    axes[1, 0].axhline(1, color=INK, lw=1.2, ls='--')
+    axes[1, 0].set(title=f'T(k), last {n} samples per chain', xlabel='k [h/Mpc]')
+    axes[1, 0].legend(frameon=False, fontsize=9)
+    axes[1, 1].set(title=f'r(k), last {n} samples per chain', xlabel='k [h/Mpc]')
+    axes[1, 2].plot(k, rhat, 'o-', color=INK, lw=2, ms=4)
+    axes[1, 2].axhline(1.05, color=COLORS[1], lw=1.2, ls='--', label='limit')
+    axes[1, 2].set(title='Split-Rhat of T, all chains', xlabel='k [h/Mpc]')
+    axes[1, 2].legend(frameon=False, fontsize=9)
+    axes[1, 3].axis('off')
+    fig.savefig(out / 'comparison.png', dpi=110)
+    plt.close(fig)
+    print(
+        f'Split-Rhat over both starts: max {rhat.max():.3f}, {"pass" if result["passed"] else "FAIL"}: {out / "comparison.json"}'
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--out', type=Path, help='output directory (default outputs/paper_test[_smoke][_seedS])')
+    parser.add_argument('--out', type=Path, help='output directory (default outputs/paper_test[_smoke][_seedS][_kaiser])')
     parser.add_argument('--smoke', action='store_true', help='16^3, 2 chains, 64 steps: checks the pipeline, not the criteria')
     parser.add_argument('--resume', action='store_true', help='continue from the saved state and append runs')
     parser.add_argument('--n-runs', type=int, default=1, help='runs of 128 samples per chain to add')
     parser.add_argument('--data-seed', type=int, default=0, help='seed of the true field and noise')
     parser.add_argument('--plots-only', action='store_true', help='metrics.json and figures from the saved runs')
+    parser.add_argument('--init', choices=('anneal', 'kaiser'), default='anneal', help='start: annealed, or the Kaiser draws')
+    parser.add_argument('--burn-runs', type=int, help='burn-in in whole runs (default: 1/8 of the samples)')
+    parser.add_argument('--compare', type=Path, nargs=2, metavar='DIR', help='compare two runs on the same data')
     args = parser.parse_args()
     if args.n_runs < 1:
         parser.error('--n-runs must be at least 1')
+    if args.burn_runs is not None and args.burn_runs < 0:
+        parser.error('--burn-runs must be at least 0')
+    set_style()
+    if args.compare:
+        return compare(args.compare, args.out or args.compare[1])
     conf = SMOKE if args.smoke else FULL
-    name = 'paper_test' + args.smoke * '_smoke' + (f'_seed{args.data_seed}' if args.data_seed else '')
+    name = (
+        'paper_test'
+        + args.smoke * '_smoke'
+        + (f'_seed{args.data_seed}' if args.data_seed else '')
+        + (args.init == 'kaiser') * '_kaiser'
+    )
     out = args.out or ROOT / 'outputs' / name
     if args.plots_only:
         conf = json.loads((out / 'config.json').read_text())['config']
     else:
-        sample(out, conf, args.n_runs, args.resume, args.data_seed)
-    d = evaluate(out, conf)
-    plt.rcParams.update({'axes.spines.top': False, 'axes.spines.right': False, 'axes.titlelocation': 'left'})
-    plt.rcParams.update({'axes.edgecolor': MUTED, 'xtick.color': MUTED, 'ytick.color': MUTED})
+        sample(out, conf, args.n_runs, args.resume, args.data_seed, args.init)
+    d = evaluate(out, conf, args.burn_runs)
     for name, plot in {'result': plot_result, 'trace': plot_trace, 'ess': plot_ess, 'residual': plot_residual}.items():
         plot(d, conf, out / f'{name}.png')
     for name, crit in d['metrics'].items():
