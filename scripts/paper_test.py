@@ -1,12 +1,13 @@
 """T1: recover a known initial field from self-specified data (docs/plans/roadmap.md), with cosmology and biases fixed.
 
 Annealed start from Kaiser draws (or, with --init kaiser, the Kaiser draws themselves), MCLMC sampling, then the field
-criteria. Writes to the output directory the runs (see flbench.inference), truth.npz, config.json, metrics.json, and
+criteria. --init-from DIR starts instead from the last state of the runs in DIR, with a new warmup (step size re-tuned).
+Writes to the output directory the runs (see flbench.inference), truth.npz, config.json, metrics.json, and
 result.png, trace.png, ess.png, residual.png. --compare DIR DIR writes comparison.json and comparison.png for two runs on the
 same data (to --out, or the second directory): split-Rhat of T over the chains of both.
 
 Usage: python scripts/paper_test.py [--smoke] [--resume] [--n-runs N] [--plots-only] [--data-seed S] [--init {anneal,kaiser}]
-                                    [--burn-runs N] [--out DIR] [--compare DIR DIR]
+                                    [--init-from DIR] [--burn-runs N] [--out DIR] [--compare DIR DIR]
 """
 
 import argparse
@@ -33,6 +34,7 @@ from flbench.anneal import anneal_init
 from flbench.diagnostics import bin_stats, check_criteria, mode_ess, residual_power, split_rhat
 from flbench.inference import load_samples, sample_field
 from flbench.model import FieldLevelModel, default_config
+from flbench.utils import pload
 
 jax.config.update('jax_enable_x64', True)  # float32 rounding alone exceeds the energy-error target at 64^3
 
@@ -62,8 +64,11 @@ def git_state():
     return {'git_commit': git('rev-parse', 'HEAD'), 'git_modified': git('status', '--porcelain').splitlines()}
 
 
-def sample(out, conf, n_runs, resume, data_seed, init_kind):
-    """Generate the data, anneal (unless init_kind is 'kaiser'), sample, and record the settings in config.json."""
+def sample(out, conf, n_runs, resume, data_seed, init_kind, init_from=None):
+    """
+    Generate the data, anneal (if init_kind is 'anneal'), sample, and record the settings in config.json. With init_from,
+    a directory of runs on the same data, start from its last state instead (init_kind then names that start).
+    """
     path, t0 = out / 'config.json', time.perf_counter()
     if resume:
         saved = json.loads(path.read_text())
@@ -76,12 +81,20 @@ def sample(out, conf, n_runs, resume, data_seed, init_kind):
     data = model.predict(data_seed, samples=COND, hide_base=False, hide_det=False, hide_samp=False, frombase=True)
     draws = jax.vmap(lambda key: model.kaiser_post(key, data['obs'] - 1))(jr.split(jr.key(INIT_SEED), conf['n_chains']))
     init = {'init_mesh_': draws['init_mesh_']}
+    if init_from is not None:
+        src = json.loads((init_from / 'config.json').read_text())
+        if (src['config'], src['data_seed']) != (conf, data_seed):
+            raise ValueError(f'{init_from} was made with data seed {src["data_seed"]} and {src["config"]}')
+        state, _, n_src = pload(init_from / 'last_state.p')
+        init = {'init_mesh_': jnp.asarray(state.position['init_mesh_'])}
     if not resume:
         out.mkdir(parents=True, exist_ok=True)
         np.savez(out / 'truth.npz', true=real(data['init_mesh'], conf), obs=np.asarray(data['obs']))
         saved = {'config': conf, 'setup': SETUP, 'cond': COND, 'data_seed': data_seed, 'init_seed': INIT_SEED, 'init': init_kind}
         saved |= {'anneal_stop_step': None, 'anneal_chi2': None, 'sessions': []}
-        if init_kind == 'anneal':
+        if init_from is not None:
+            saved |= {'init_from': str(init_from), 'init_from_runs': n_src}
+        elif init_kind == 'anneal':
             init, hist = anneal_init(model, data['obs'], COND, init, return_hist=True)
             stops = [int((h <= 1).argmax()) if (h <= 1).any() else None for h in hist]
             saved |= {'anneal_stop_step': stops, 'anneal_chi2': hist[:, -1].tolist()}
@@ -321,6 +334,7 @@ def main():
     parser.add_argument('--data-seed', type=int, default=0, help='seed of the true field and noise')
     parser.add_argument('--plots-only', action='store_true', help='metrics.json and figures from the saved runs')
     parser.add_argument('--init', choices=('anneal', 'kaiser'), default='anneal', help='start: annealed, or the Kaiser draws')
+    parser.add_argument('--init-from', type=Path, metavar='DIR', help='start from the last state of DIR, with a new warmup')
     parser.add_argument('--burn-runs', type=int, help='burn-in in whole runs (default: 1/8 of the samples)')
     parser.add_argument('--compare', type=Path, nargs=2, metavar='DIR', help='compare two runs on the same data')
     args = parser.parse_args()
@@ -328,6 +342,8 @@ def main():
         parser.error('--n-runs must be at least 1')
     if args.burn_runs is not None and args.burn_runs < 0:
         parser.error('--burn-runs must be at least 0')
+    if args.init_from and args.init != 'anneal':
+        parser.error('--init-from replaces --init')
     set_style()
     if args.compare:
         return compare(args.compare, args.out or args.compare[1])
@@ -339,10 +355,14 @@ def main():
         + (args.init == 'kaiser') * '_kaiser'
     )
     out = args.out or ROOT / 'outputs' / name
+    init_kind = args.init
+    if args.init_from:
+        out = args.out or args.init_from.with_name(args.init_from.name + '_retuned')
+        init_kind = json.loads((args.init_from / 'config.json').read_text()).get('init', 'anneal') + ', re-tuned'
     if args.plots_only:
         conf = json.loads((out / 'config.json').read_text())['config']
     else:
-        sample(out, conf, args.n_runs, args.resume, args.data_seed, args.init)
+        sample(out, conf, args.n_runs, args.resume, args.data_seed, init_kind, args.init_from)
     d = evaluate(out, conf, args.burn_runs)
     for name, plot in {'result': plot_result, 'trace': plot_trace, 'ess': plot_ess, 'residual': plot_residual}.items():
         plot(d, conf, out / f'{name}.png')

@@ -113,6 +113,14 @@ nothing here is a frozen contract.
   Burn-in of 1/8 can be too short for the lowest bin: allow ~1 run (8192 steps).
 - On the largest scales, smoothed C-χ is below 1 for both seeds (0.964, 0.922 at R = 40 Mpc/h; within limits), and
   slightly so on average over the 22 data sets at 32³. Mild; to watch.
+
+## T1 from Kaiser draws (data seed 1, 2026-12-21 to 22, commit `fadbc83`)
+- 4 chains, no annealing, 4 runs. The chains collapse to T ≈ 0.12, 0.2, 0.28 in the three lowest bins, then recover: lowest-bin
+  T per run 0.46, 0.85, 0.97, 0.99, the shortfall falling ~4× per run (8192 steps). From k ≈ 0.04 h/Mpc up, T(k) and r(k)
+  over runs 3–4 match the annealed chains closely; no sign of a second mode.
+- The warmup tunes the step size where it starts: from Kaiser draws it ran during the collapse and gave 2.3 against 13 from
+  the annealed start (energy error 1e-9 per dimension against the 1e-6 target), so τ of the lowest bin's T was ~1700 steps
+  against ~800. Starts far from the posterior need the step size re-tuned after burn-in.
 - 64³ needs 64-bit: float32 rounding alone gives an energy error of 2e-6 per dimension, above the 1e-6 target.
 
 ## Practical lessons

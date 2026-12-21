@@ -127,6 +127,8 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
   the decision rule in M1 Slice 5.
 - 2026-12-21: T1 passes with data seed 1: all five criteria after 4 runs of 8192 steps (C-R in the lowest bin was 1.095
   after 2 runs, then 1.022). Seed 0's C-T failure did not recur (z = 0.4 in that bin). Slice 6 uses data seed 1.
+- 2026-12-22: T1 from Kaiser draws converges towards the annealed posterior but too slowly, as the warmup during the collapse
+  tunes a ~5× smaller step size. Slice 6 now restarts from the end of those runs with a re-tuned step size (M1 Slice 6).
 
 ## Open questions for the user
 

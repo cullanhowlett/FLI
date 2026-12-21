@@ -337,6 +337,19 @@ and recover in ~1e4 steps (`docs/KNOWLEDGE.md`): reaching the same posterior fro
 - Lint (differential, via the `lint` skill or ruff): required.
 - Manual checks: the figure shows the collapse and recovery of the Kaiser chains within the burn-in.
 
+### Amendment (2026-12-22, approved by Cullan, before the re-tuned run)
+- First full run (4 runs from Kaiser draws, commit `fadbc83`): C-T, C-r, C-χ pass; C-R (1.49), C-ESS (39) and split-R̂ over
+  the 8 chains (1.65) fail, worst in the lowest bin. The Kaiser chains recover towards the annealed ones (lowest-bin T per
+  run 0.46, 0.85, 0.97, 0.99) but slowly: the warmup ran during the collapse and tuned a step size of 2.3 against 13 for
+  the annealed start (energy error 1e-9 per dimension against a 1e-6 target). Not a failure under the rule above; more runs
+  would do, but slowly.
+- Added to `scripts/paper_test.py`: `--init-from DIR`, which starts from the last state of the runs in DIR, with a new
+  warmup that re-tunes the step size, writing to `DIR_retuned`. The 4 runs of the first full run are its burn-in.
+- Acceptance of the full run, replacing the one above: `--data-seed 1 --init-from outputs/paper_test_seed1_kaiser --burn-runs
+  2 --n-runs 4`, i.e. 4 runs after the re-tuned warmup, the first 2 dropped. C-T, C-r, C-R, C-ESS and C-χ all pass, and
+  split-R̂ of T < 1.05 in every bin over these 4 chains and the 4 annealed ones (`--compare`). The tuned step size is
+  reported. If it fails, M1 stops for a look at the sampler; no further runs or threshold changes.
+
 ### Rollback Path
 - Revert the slice commit.
 
