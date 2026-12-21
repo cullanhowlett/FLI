@@ -125,6 +125,8 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
   ones come from 22 other data sets, not from T1 (numbers in `docs/KNOWLEDGE.md`).
 - 2026-12-20: T1 with data seed 0 fails C-T in one bin (z = 3.2 at k = 0.147 h/Mpc). It is repeated with data seed 1, under
   the decision rule in M1 Slice 5.
+- 2026-12-21: T1 passes with data seed 1: all five criteria after 4 runs of 8192 steps (C-R in the lowest bin was 1.095
+  after 2 runs, then 1.022). Seed 0's C-T failure did not recur (z = 0.4 in that bin). Slice 6 uses data seed 1.
 
 ## Open questions for the user
 

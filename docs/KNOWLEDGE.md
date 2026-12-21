@@ -104,6 +104,15 @@ nothing here is a frozen contract.
   both runs and all chains, so not sampling noise. All other bins are within 2σ. After one run, C-R (1.073) and C-ESS (92)
   still failed in the lowest bin: T1 needs two runs.
 - The 22 data sets above show no T bias near that scale (mean z 0.17 ± 0.12 at k = 0.12–0.16 h/Mpc), but at 32³.
+
+## T1 results (data seed 1, 2026-12-20 to 21, commit `35d9452`): pass
+- Same settings, 4 runs (~1 h each on a quiet laptop), 1/8 burn-in. All five criteria pass: C-T worst z = 2.09 (k = 0.098),
+  C-r 0.002, C-R 1.022 and C-ESS 249 (both lowest bin), C-χ within every limit. At k = 0.147 h/Mpc, T = 1.003 (z = 0.4).
+- After 2 runs, C-R failed in the lowest bin (1.095): all four chains rose by ~0.008 between the run halves. Mean T in that
+  bin per run: 0.995, 1.004, 1.002, 1.001, i.e. still settling during run 1, then level. τ of the bin's T ~800 steps.
+  Burn-in of 1/8 can be too short for the lowest bin: allow ~1 run (8192 steps).
+- On the largest scales, smoothed C-χ is below 1 for both seeds (0.964, 0.922 at R = 40 Mpc/h; within limits), and
+  slightly so on average over the 22 data sets at 32³. Mild; to watch.
 - 64³ needs 64-bit: float32 rounding alone gives an energy error of 2e-6 per dimension, above the 1e-6 target.
 
 ## Practical lessons

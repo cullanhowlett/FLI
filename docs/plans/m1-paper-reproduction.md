@@ -224,6 +224,8 @@ smaller scales are covered by the summary statistics and criteria. Slice 3: `scr
 
 ## Slice 5: Paper reproduction script (T1)
 
+Status: accepted 2026-12-21. T1 passes with data seed 1 and 4 runs (`docs/KNOWLEDGE.md`); data seed 0 failed C-T.
+
 ### Intended Change
 - Add `scripts/paper_test.py`: builds the self-specified T1 setup (default config with box 640 Mpc/h, 64³, 1LPT, RSD
   along z, b1=1 Lagrangian bias, n=1e-3, a_obs=0.5, cosmology and biases fixed at truth, data seed 0), Kaiser draws for
@@ -271,7 +273,7 @@ smaller scales are covered by the summary statistics and criteria. Slice 3: `scr
 - Tests to add/update: `tests/test_diagnostics.py` (C-χ).
 - Commands to run (and who runs them, where): Claude, locally in `FLI`: `pytest -q tests/test_diagnostics.py` and
   `python scripts/paper_test.py --smoke`; then
-  Cullan, laptop: `python scripts/paper_test.py` (~1–2 h). Claude reads `outputs/paper_test/metrics.json` and the four
+  Cullan, laptop: `python scripts/paper_test.py` (~1 h per run on a quiet laptop). Claude reads `outputs/paper_test/metrics.json` and the four
   figures.
 - Expected results and tolerances: all five criteria pass. If one fails, the slice is not accepted: report which bins
   fail and by how much; do not loosen thresholds (a threshold change is a roadmap amendment for Cullan).
@@ -283,6 +285,8 @@ smaller scales are covered by the summary statistics and criteria. Slice 3: `scr
 - T1 is repeated with `--data-seed 1 --n-runs 2`, criteria as in the roadmap on this date. T1 passes if all five pass.
 - If only C-R or C-ESS fails, add runs. If C-T, C-r or C-χ fails, stop and look for a bias: no third data set, no change of
   thresholds.
+- Added 2026-12-20, before runs 3–4: at most 4 runs. If C-R still fails after 4, treat it as a drift and investigate.
+- Outcome: after 2 runs only C-R failed (1.095, lowest bin); after 4 runs all five pass.
 
 ### Rollback Path
 - Revert the slice commit.
@@ -327,7 +331,7 @@ and recover in ~1e4 steps (`docs/KNOWLEDGE.md`): reaching the same posterior fro
 ### Validation Plan
 - Tests to add/update: none.
 - Commands to run (and who runs them, where): Claude, locally in `FLI`: the smoke runs; then Cullan, laptop: the full run
-  (~8 h from earlier timings, resumable run by run). Claude reads the JSON files and figures.
+  (~4 h on a quiet laptop, resumable run by run). Claude reads the JSON files and figures.
 - Expected results and tolerances: as in the acceptance criteria. On failure: if the T traces still drift towards the annealed
   chains, the test is inconclusive and needs more runs; if they have settled elsewhere, T1 is in doubt and M1 stops there.
 - Lint (differential, via the `lint` skill or ruff): required.
