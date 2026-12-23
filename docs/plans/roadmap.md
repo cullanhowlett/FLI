@@ -129,6 +129,8 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
   after 2 runs, then 1.022). Seed 0's C-T failure did not recur (z = 0.4 in that bin). Slice 6 uses data seed 1.
 - 2026-12-22: T1 from Kaiser draws converges towards the annealed posterior but too slowly, as the warmup during the collapse
   tunes a ~5× smaller step size. Slice 6 now restarts from the end of those runs with a re-tuned step size (M1 Slice 6).
+- 2026-12-23: M1 complete. The re-tuned Kaiser-start run passes all five criteria and agrees with the annealed run
+  (split-R̂ ≤ 1.027 over the 8 chains).
 
 ## Open questions for the user
 

@@ -121,6 +121,11 @@ nothing here is a frozen contract.
 - The warmup tunes the step size where it starts: from Kaiser draws it ran during the collapse and gave 2.3 against 13 from
   the annealed start (energy error 1e-9 per dimension against the 1e-6 target), so τ of the lowest bin's T was ~1700 steps
   against ~800. Starts far from the posterior need the step size re-tuned after burn-in.
+- Restart from the end of those 4 runs with a new warmup (commit `27e0880`): step size 9.5, energy error 7e-8 per
+  dimension, τ of the lowest bin ~600 steps (median over modes). After 2 burn-in runs, over 2 runs kept: all five criteria
+  pass (C-T worst z 2.20, C-R 1.036, C-ESS 110, all lowest bins); split-R̂ with the annealed chains ≤ 1.027; T(k) and r(k)
+  agree with the annealed run to ~0.001. The chains started at T ≈ 1, so the evidence that the start does not matter is
+  the first run's recovery; this run shows where it ends.
 - 64³ needs 64-bit: float32 rounding alone gives an energy error of 2e-6 per dimension, above the 1e-6 target.
 
 ## Practical lessons

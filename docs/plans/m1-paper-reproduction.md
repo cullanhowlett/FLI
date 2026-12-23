@@ -1,5 +1,7 @@
 # M1 plan: infrastructure and paper reproduction
 
+Status: complete 2026-12-23 (all six slices accepted; T1 passes from annealed and Kaiser starts).
+
 Roadmap: `docs/plans/roadmap.md` (M1; tests T0, T1). Branch: `m1-paper-reproduction` from `main`.
 
 Starting state: `main` = upstream `c0dd8cf` plus this plan, `CLAUDE.md` and `docs/KNOWLEDGE.md`, committed before Slice 1
@@ -293,6 +295,8 @@ Status: accepted 2026-12-21. T1 passes with data seed 1 and 4 runs (`docs/KNOWLE
 
 ## Slice 6: Independence from the starting point (T1 from Kaiser draws)
 
+Status: accepted 2026-12-23 under the amendment below (re-tuned run, commit `27e0880`).
+
 Starts only once the full T1 run of Slice 5 passes. The annealed chains start almost identical (correlation ≥ 0.998 with each
 other), so their split-R̂ alone is a weak convergence test. Chains from Kaiser draws first collapse to T ~ 0.2 on large scales
 and recover in ~1e4 steps (`docs/KNOWLEDGE.md`): reaching the same posterior from there shows that the start does not matter.
@@ -349,6 +353,8 @@ and recover in ~1e4 steps (`docs/KNOWLEDGE.md`): reaching the same posterior fro
   2 --n-runs 4`, i.e. 4 runs after the re-tuned warmup, the first 2 dropped. C-T, C-r, C-R, C-ESS and C-χ all pass, and
   split-R̂ of T < 1.05 in every bin over these 4 chains and the 4 annealed ones (`--compare`). The tuned step size is
   reported. If it fails, M1 stops for a look at the sampler; no further runs or threshold changes.
+- Outcome: all five criteria pass (worst: C-T z = 2.20, C-R 1.036, C-ESS 110), split-R̂ over the 8 chains ≤ 1.027, step
+  size 9.5.
 
 ### Rollback Path
 - Revert the slice commit.
