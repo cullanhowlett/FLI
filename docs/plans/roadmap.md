@@ -68,7 +68,7 @@ For posterior samples after burn-in, against the true field, in k_f-wide bins wi
 |---|---|---|---|---|---|
 | T0 | Do library pieces do what they claim? | analytic inputs | units | pytest, per-slice tolerances | seconds–minutes |
 | T1 | Does the sampler recover a known field? (paper reproduction) | self-specified: 1LPT, RSD, b1=1, n=1e-3, a=0.5, 640 Mpc/h, 64³, data seed 0, then 1 (decision log) | same | C-T, C-r, C-R, C-ESS, C-χ | ~1–2 h laptop |
-| T2 | Is the forward model physically right? | analytic / halofit | 1LPT, 2LPT, PM | growth, Fourier-shift and window identities to 1e-10; P_PM/P_halofit within 10% to k = 0.5 k_Nyq | minutes |
+| T2 | Is the forward model physically right? | analytic / halofit | 1LPT, 2LPT, PM | Fourier-shift, window and LPT plane-wave identities to 1e-10; growth factor to 1e-6 (EdS) and 1e-4 (ΛCDM); P_PM/P_halofit within 10% to k = 0.5 k_Nyq | minutes |
 | T3 | Does the sampler cope with non-linear models? | self-specified at a=1, real space, b=0: 2LPT and PM | same | C-T, C-r, C-R, C-ESS, C-χ | 2LPT laptop hours; PM HPC |
 | T4 | Is the improved PM model accurate enough? | 256³ N-body truth, true ICs, noise-free | PM (finer particles), 2LPT | residual power / noise power ≤ 2LPT's in every bin to k_Nyq/2, and ≤ 0.1 at k ≤ 0.15 h/Mpc | minutes–HPC |
 | T5 | Field-level inference with model error | synthetic: truth z=0 field + Gaussian noise | 2LPT, PM | C-T, C-R, C-ESS; no low-k drift (split-R̂ < 1.05 in the two lowest bins); r within 0.03 of the T3 self-specified r; smoothed-likelihood variant reported | HPC |
@@ -86,7 +86,8 @@ For posterior samples after burn-in, against the true field, in k_f-wide bins wi
   self-specified paper test. Passes T0 (its units) and T1, the latter also from Kaiser-draw starts (Slice 6). Laptop. Risk: low; slice plan `docs/plans/m1-paper-reproduction.md`.
 - **M2 — Forward-model correctness.** Re-port the cell-centre lattice, CIC paint/read deconvolutions and the
   `lagrangian_weights` rewrite with analytic unit tests; regenerate the N-body truth with the corrected solver. Passes T2.
-  Risk: high (physics); every slice approval-gated.
+  Then T1 again on the corrected model. Risk: high (physics); every slice approval-gated; slice plan
+  `docs/plans/m2-forward-model.md`.
 - **M3 — Self-specified non-linear models.** 2LPT and PM at a=1 without model error. Passes T3. Depends on M1, M2.
 - **M4 — Particle/mesh separation.** PM with a finer particle lattice than the mesh (config, lattice offset, paint
   normalisation, read kernel, IC padding). Passes T4 (and T3 with the new model). Risk: high.
@@ -131,6 +132,10 @@ N-body truths; cosmology is tested at three stages (particles, + velocities, Aba
   tunes a ~5× smaller step size. Slice 6 now restarts from the end of those runs with a re-tuned step size (M1 Slice 6).
 - 2026-12-23: M1 complete. The re-tuned Kaiser-start run passes all five criteria and agrees with the annealed run
   (split-R̂ ≤ 1.027 over the 8 chains).
+- 2026-12-23: M2 plan. Growth-factor checks are 1e-6 (EdS) and 1e-4 (ΛCDM, against the integral solution), not 1e-10: the
+  growth is an interpolated ODE solution; exact identities stay at 1e-10. The coherence sign bug is fixed first. M2 ends
+  with the full T1 on the corrected model. Physics slices (lattice and forces, bias weights, truth) get an independent
+  read-only reviewer.
 
 ## Open questions for the user
 
