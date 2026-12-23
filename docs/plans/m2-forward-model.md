@@ -14,7 +14,7 @@ Implementation profile: frontier implementer, slices individually. Every slice i
 
 Validation split: Claude runs pytest, ruff and short scripts locally in the conda env `FLI` (CPU JAX), including
 `scripts/forward_check.py` and smoke runs; Cullan runs the N-body truth (Slice 6) and the full T1 (Slice 7) on the laptop,
-and Claude reads the named output files. NERSC only if the 256³ truth does not fit the laptop.
+and Claude reads the named output files. The existing 256³ truth was made on the laptop, so no NERSC jobs are planned.
 
 Summary figures: each slice with numerical results (Slices 3–7) shows its figures, under `outputs/` (git-ignored), before
 commit approval.
