@@ -51,6 +51,24 @@ def invlaplace_kernel(kvec, fd=False):
     return - safe_div(1, kk)
 
 
+def lattice_read_kernel(kvec):
+    """
+    CIC read window at the cell-centre lattice (average of the 8 surrounding nodes), prod_i cos(k_i / 2).
+    Exactly zero on the Nyquist planes, where a mode cannot be recovered at the cell centres.
+    """
+    kern = np.cos(kvec[0] / 2) * np.cos(kvec[1] / 2) * np.cos(kvec[2] / 2)
+    return np.where(np.abs(kern) < 1e-6, 0.0, kern)
+
+
+def lattice_shift_kernel(kvec):
+    """
+    Half-cell Fourier shift, exp(i (k_x + k_y + k_z) / 2): the inverse FFT of a field times this kernel gives, at node
+    (i, j, k), the field's exact value at the cell centre (i, j, k) + 1/2. Zero on the Nyquist planes, like
+    lattice_read_kernel.
+    """
+    return np.where(lattice_read_kernel(kvec) == 0, 0.0, np.exp(0.5j * (kvec[0] + kvec[1] + kvec[2])))
+
+
 def gradient_kernel(kvec, direction:int, fd=False):
     """
     Compute the gradient kernel in the given direction
