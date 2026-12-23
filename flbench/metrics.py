@@ -125,10 +125,8 @@ def spectrum(mesh, mesh2=None, box_shape=None, kedges:int|float|list=None,
         if mesh2 is None:
             psum = jnp.bincount(dig, weights=weights, length=n_bins)
         else: 
-            # NOTE: bincount is really slow with complex numbers, so bincount real and imag parts
-            psum_real = jnp.bincount(dig, weights=weights.real, length=n_bins)
-            psum_imag = jnp.bincount(dig, weights=weights.imag, length=n_bins)
-            psum = (psum_real**2 + psum_imag**2)**.5
+            # Real part of the cross power, which keeps its sign: over all k its imaginary part cancels between k and -k
+            psum = jnp.bincount(dig, weights=weights.real, length=n_bins)
         pow = pow.at[i_ell].set(psum)
     pow = pow[:,1:-1] / kcount * (box_shape / mesh_shape).prod() # from cell units to [Mpc/h]^3
 
